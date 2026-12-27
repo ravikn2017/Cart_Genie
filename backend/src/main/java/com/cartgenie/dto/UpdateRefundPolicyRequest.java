@@ -1,0 +1,26 @@
+package com.cartgenie.dto;
+
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Size;
+
+public record UpdateRefundPolicyRequest(
+        @Min(value = 0, message = "Auto refund limit percent must be between 0 and 100")
+        @Max(value = 100, message = "Auto refund limit percent must be between 0 and 100")
+        Integer autoRefundLimitPercent,
+        @Min(value = 1, message = "Refund window must be at least 1 day")
+        Integer refundWindowDays,
+        Boolean allowPartialRefund,
+        @Min(value = 1, message = "Max partial percent must be between 1 and 100")
+        @Max(value = 100, message = "Max partial percent must be between 1 and 100")
+        Integer maxPartialPercent,
+        @Size(min = 20, max = 4000, message = "Customer terms must be 20 to 4000 characters")
+        String customerTerms,
+        @Min(value = 1, message = "Refund follow-up limit must be between 1 and 20")
+        @Max(value = 20, message = "Refund follow-up limit must be between 1 and 20")
+        Integer refundFollowUpLimit,
+        @Min(value = 1, message = "Order follow-up limit must be between 1 and 20")
+        @Max(value = 20, message = "Order follow-up limit must be between 1 and 20")
+        Integer orderFollowUpLimit
+) {
+}

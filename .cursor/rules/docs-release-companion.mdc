@@ -1,0 +1,14 @@
+---
+description: How to invoke the CartGenie Docs-Release Companion skill for README sync and changelog drafts
+alwaysApply: true
+---
+
+# Docs-Release Companion
+
+For syncing READMEs with code and drafting CHANGELOG / release notes from a git range, use the project skill:
+
+**`.cursor/skills/docs-release-companion/SKILL.md`**
+
+Trigger phrases: "docs from code", "sync docs", "release notes", "changelog", "docs-release companion", "prepare release docs".
+
+The skill loads `doc-targets.md` and `changelog-format.md`. Draft in chat first; write files only after the user approves (`apply docs` / `apply changelog` / `apply all`). Do not dump the full targets or templates into every reply — only when running the companion. Do not auto-invoke Code Review Companion unless the user asks.

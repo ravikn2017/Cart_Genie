@@ -1,0 +1,13 @@
+---
+description: Do not leave local servers running; the user starts processes after changes
+alwaysApply: true
+---
+
+# Leave servers to the user
+
+The user starts the API, frontend, agent, and other long-running processes after the work is done.
+
+- Do not start those processes as a default follow-up, and do not restart them after a test or an aborted run.
+- If a check needs a server, start it only for that check, then stop every process you started before finishing.
+- Leave processes the user already started running. Do not stop their IntelliJ, Vite, or other servers unless they ask.
+- After testing, say which processes you started and that you stopped them. If a needed server is down, tell the user to start it.

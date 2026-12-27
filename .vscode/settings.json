@@ -1,0 +1,5 @@
+{
+  "python.defaultInterpreterPath": "${workspaceFolder}/agent/.venv/bin/python",
+  "python.analysis.extraPaths": ["agent"],
+  "python.terminal.activateEnvironment": true
+}

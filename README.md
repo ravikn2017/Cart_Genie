@@ -1,0 +1,346 @@
+# CartGenie
+
+CartGenie is a local shop with a Spring Boot API, a React storefront, and a Python shopping assistant. The shop can run without the assistant. Catalog, cart, wallet, and pay stay on the Java API. If the agent is down, only Shop Assistant fails.
+
+As of 27 Dec 2026 the shop covers auth, catalog, cart, orders, dummy pay and refund, reviews, wallet top-up, refund policy, and audit logs. The assistant answers from live Java data, keeps one visit of chat in memory, hands off to a support number when the chat cannot finish, and can file a **fake** refund after the customer confirms. Each signed-in chat turn is saved as a flight record that an admin can open. Real refund writes over MCP are not in this build.
+
+Requires Java 17, Maven, Docker, Node.js, and Python 3.
+
+## Ports
+
+| Process | Port | Health |
+| --- | --- | --- |
+| Postgres | **5436** | `docker compose` healthcheck |
+| Java API | **8095** | http://localhost:8095/actuator/health |
+| Agent | **8090** | http://127.0.0.1:8090/health |
+| React | **5174** | http://localhost:5174 |
+
+## Architecture
+
+```mermaid
+flowchart LR
+  Browser["React shop :5174"]
+  Agent["Python agent :8090"]
+  API["Spring Boot API :8095"]
+  DB[("Postgres :5436")]
+  LLM["OpenAI gpt-6-luna"]
+  LF["Langfuse"]
+
+  Browser -->|"/api via Vite proxy"| API
+  Browser -->|"POST /chat with customer JWT"| Agent
+  Agent -->|"catalog, reviews, orders, refund terms"| API
+  Agent -->|"POST /api/v1/agent-turns with recorder key"| API
+  Agent --> LLM
+  Agent --> LF
+  API --> DB
+```
+
+The React shop never talks to Postgres. The agent never writes shop money. Java stays the authority for accounts, orders, refunds, roles, and saved flight records.
+
+## Roles
+
+| Role | Shop UI | Can do |
+| --- | --- | --- |
+| Guest | Home, Returns, Terms, Login, Register | Browse public catalog and refund terms |
+| `CUSTOMER` | Catalog, cart, checkout, orders, wallet, assistant | Buy, pay, review, add dummy funds, chat |
+| `STORE_MANAGER` | Inventory, Refunds | Change stock, file and decide staff refunds |
+| `ADMIN` | Admin: People, Books, Audit, Turns, Policy | Everything a manager can do, plus users, balances, audit, flight records, and refund policy |
+
+Registration always creates a `CUSTOMER`. A role in the signup body is ignored. Staff inherit customer routes through the role hierarchy. Store managers and admins do not see Shop Assistant.
+
+## Run
+
+Copy `.env.example` to `.env` at the repo root and fill in the keys. `.env` is gitignored. Java and the agent both read that file. A missing `AGENT_RECORDER_KEY` still lets the shop run; flight-record posts are refused.
+
+### 1. Database and API
+
+From `backend/`:
+
+```bash
+docker compose up -d
+mvn spring-boot:run
+```
+
+Postgres listens on host port **5436** (database `cartgenie`, user `cartgenie`, password `cartgenie`). Flyway applies `V001` through `V015` on startup. The API is up when http://localhost:8095/actuator/health returns `{"status":"UP"}`.
+
+### 2. Agent
+
+Start Postgres and the Java API first. From `agent/`:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --host 127.0.0.1 --port 8090
+```
+
+The agent is up when http://127.0.0.1:8090/health returns `{"status":"ok"}`. FastAPI docs are at http://127.0.0.1:8090/docs.
+
+### 3. Shop UI
+
+From `frontend/`, with the API already running:
+
+```bash
+npm install
+npm run dev
+```
+
+Vite serves the shop at http://localhost:5174 and proxies `/api` to http://localhost:8095. Shop Assistant calls the agent at `http://127.0.0.1:8090`.
+
+Start order: Postgres → Java → agent → React.
+
+## Local accounts
+
+On startup the API creates two local users if those emails are missing:
+
+| Email | Password | Role |
+| --- | --- | --- |
+| `admin@cartgenie.local` | `admin123` | `ADMIN` |
+| `manager@cartgenie.local` | `manager123` | `STORE_MANAGER` |
+
+Those passwords and the JWT secret in `application.yml` are for this machine only.
+
+Signup moves 50000 cents ($500) from `OPENING_FLOAT` to the new customer account. The admin and manager accounts are funded the same way. A signed-in customer can add more dummy funds on Wallet. There is no card and no customer-to-customer transfer.
+
+## Shop flow
+
+```mermaid
+flowchart TD
+  Guest["Guest"] --> Register["Register or login"]
+  Register --> Seed["OPENING_FLOAT seeds 50000 cents"]
+  Seed --> Catalog["Browse catalog and reviews"]
+  Catalog --> Cart["Add to cart"]
+  Cart --> Checkout["Checkout creates an unpaid order"]
+  Checkout --> Pay["Pay from wallet balance"]
+  Pay --> Paid["Order PAID, stock reduced, ledger PAYMENT"]
+  Paid --> Review["Leave a product review"]
+  Paid --> Wallet["Wallet: balance, ledger, Add funds"]
+  Wallet --> TopUp["POST /accounts/me/wallet moves TOP_UP from OPENING_FLOAT"]
+```
+
+Money is integer cents. Pay, refund, signup seed, and wallet top-up each update both account balances and insert one ledger row in the same transaction. Pay and refund also write an audit row.
+
+Access tokens last 15 minutes. Refresh tokens last 7 days, and only their SHA-256 hash is stored. Refresh rotates the token. Logout deletes it. The shop keeps tokens in `sessionStorage`. An idle hour signs the browser out.
+
+```mermaid
+sequenceDiagram
+  participant UI as React
+  participant API as Java API
+  participant DB as Postgres
+
+  UI->>API: POST /api/v1/auth/login
+  API->>DB: Check password, store refresh-token hash
+  API-->>UI: accessToken, refreshToken, user
+  UI->>API: Authorization Bearer accessToken
+  API->>API: Verify JWT, load user by email
+  alt access token expired
+    UI->>API: POST /api/v1/auth/refresh
+    API->>DB: Rotate refresh token
+    API-->>UI: new accessToken and refreshToken
+  end
+```
+
+## Staff refunds
+
+A store manager or admin files a refund on a paid order. `reason` is required and must be at least 20 characters.
+
+- No amount returns the whole order and the stock (`REFUNDED`).
+- `{ orderItemId, amountCents }` returns that amount for one line and the customer keeps the item (`PARTIALLY_REFUNDED`).
+- A store manager or admin refund is stored as `APPROVED` and the money moves in that same call.
+- A second refund on the same order is rejected.
+- Staff refunds ignore the assistant auto-refund limit.
+
+```mermaid
+flowchart TD
+  Staff["Manager or admin"] --> File["POST /orders/id/refund-requests"]
+  File --> Full{"Amount omitted?"}
+  Full -->|yes| Whole["Full refund, restore stock, REFUNDED"]
+  Full -->|no| Partial["Partial refund for one line, PARTIALLY_REFUNDED"]
+  Whole --> Money["Move cents, write ledger and audit"]
+  Partial --> Money
+```
+
+Admin Policy sets the rules the assistant uses: `autoRefundLimitPercent` (default 0), `refundWindowDays` (default 30), `allowPartialRefund` (default true), `maxPartialPercent` (default 50), `customerTerms`, `refundFollowUpLimit` (default 5), and `orderFollowUpLimit` (default 5). Customers read the public terms at Returns. A customer cannot read the staff refund-policy route.
+
+## Shopping assistant
+
+Shop Assistant is for signed-in customers only. It calls `POST http://127.0.0.1:8090/chat` with the customer JWT and a session id. It cannot place orders or pay. A confirmed refund in this build is a fake result and does not move money or write a Java refund row.
+
+```mermaid
+flowchart TD
+  Chat["POST /chat"] --> Bind["bind_customer"]
+  Bind --> SignedIn{"CUSTOMER token?"}
+  SignedIn -->|no| SignIn["Please sign in to use the shop assistant"]
+  SignedIn -->|yes| Already{"Already handed off?"}
+  Already -->|yes| Handoff["handoff: repeat support number"]
+  Already -->|no| Load["load_shop_context from Java"]
+  Load --> Assistant["assistant: only LLM node"]
+  Assistant --> Route{"Code routes the turn"}
+  Route -->|person, stall, or stuck| Handoff
+  Route -->|confirmed and checks pass| File["file_refund fake"]
+  File --> Explain["explain_result"]
+  Route -->|reply or refund checklist| End["Return reply"]
+  Explain --> End
+  Handoff --> End
+```
+
+One chat turn:
+
+1. `bind_customer` accepts only a `CUSTOMER` JWT. A missing, invalid, or staff token returns `Please sign in to use the shop assistant.`
+2. The door loads prior messages, counters, and any pending refund for that customer and session id.
+3. `load_shop_context` reads catalog, reviews, this customer's orders, and refund terms from Java again.
+4. `assistant` asks `gpt-6-luna` for a structured turn: reply text, flags, and an optional refund proposal. Reasoning effort is `none`.
+5. Code decides whether to reply, hand off, or file a fake refund. The model does not call Java.
+
+Conversation memory lasts for one visit and expires after 30 minutes idle (`SESSION_IDLE_SECONDS`, default `1800`). `POST /chat/end` drops the visit. An agent restart clears memory. CORS allows `http://localhost:5174` and `http://127.0.0.1:5174`.
+
+Hand off when the customer asks for a person, the ask is out of scope, the same need is unresolved after 3 assistant replies, frustration is flagged twice in a row, or shop data fails to load twice. During an active refund, out of scope, unresolved, and frustration do not hand off. Asking for a person, a repeated load error, or a stalled missing refund fact still can. The handoff text is filled by code with the need summary, what was tried, `SUPPORT_PHONE` (default `1-800-555-0199`), and the session id. After a handoff, later messages in that visit repeat the number and session id, and the model is not called again.
+
+### Fake refund path
+
+A refund-terms question ends at the reply. A refund request turns on refund mode until the refund is filed or cancelled. When the order, product, full return or partial amount, and reason are known, the assistant restates them and waits for the customer to confirm on a later turn.
+
+Code then checks that the order is in this customer's loaded orders, the status is `PAID`, `createdAt` is within `refundWindowDays`, the product is named or the order has one line, the reason is at least 20 characters, and a partial amount is within the line total and `maxPartialPercent`. A failed check becomes a reply.
+
+`file_refund` does not call Java or MCP. At or under `FAKE_AUTO_REFUND_LIMIT_CENTS` (default `2000`) the fake status is `AUTO_APPROVED`. Over that test limit it is `PENDING_APPROVAL`. The `AUTO_APPROVED` sentence says no real money moved. This fake limit is separate from the admin `autoRefundLimitPercent`.
+
+```mermaid
+sequenceDiagram
+  participant C as Customer
+  participant A as Agent
+  participant J as Java API
+
+  C->>A: I want a refund for the mug
+  A->>J: Load orders, catalog, refund terms
+  A-->>C: Ask for the missing fact
+  C->>A: Order, item, reason, amount
+  A-->>C: Restate the refund and wait
+  C->>A: yes
+  A->>A: validate_proposal
+  A->>A: file_refund fake, no Java write
+  A-->>C: AUTO_APPROVED or PENDING_APPROVAL, no money moved
+```
+
+### Flight record
+
+Each signed-in `POST /chat` turn leaves one record. `main.py` creates `turn_id` and the time. The graph records Java reads, the exact context the model saw, tool calls, refund result, `blocked_by`, and injection-marker findings. A finding is recorded, not blocked. After the graph returns, the agent masks JWTs, posts the record to Java `POST /api/v1/agent-turns` with `X-Agent-Recorder-Key`, and still returns only `{ "reply": "..." }` if the save fails. A signed-out turn is not saved. The saved record contains no JWT.
+
+```mermaid
+sequenceDiagram
+  participant Chat as POST /chat
+  participant Main as agent main.py
+  participant Java as POST /api/v1/agent-turns
+  participant Db as agent_turns
+
+  Chat->>Main: graph finished, reply known
+  alt no signed-in customer
+    Main-->>Chat: reply only
+  else customer present
+    Main->>Main: mask_data, 2s timeout
+    Main->>Java: X-Agent-Recorder-Key plus record JSON
+    Java->>Db: insert one row
+    Java-->>Main: 201 or error
+    Main-->>Chat: reply even if save failed
+  end
+```
+
+An admin lists and opens saved turns on Admin → Turns. The recorder key can only post a record. It cannot read records, file a refund, or open the audit log.
+
+Each `POST /chat` turn is traced in Langfuse when `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` are set. `LANGFUSE_BASE_URL` defaults to `https://cloud.langfuse.com`. Set `LANGFUSE_TRACING_ENABLED=false` to turn tracing off. The graph picture is `docs/shop_graph.png`.
+
+`OPENAI_API_KEY`, `JWT_SECRET`, `JAVA_API_BASE_URL`, `AGENT_RECORDER_KEY`, and the Langfuse keys come from the repo-root `.env`. A missing OpenAI key or a failed model call returns HTTP 503 with `The assistant could not reply.`
+
+More agent detail is in `agent/README.md`.
+
+## What landed, by layer
+
+| Area | What works today |
+| --- | --- |
+| Shop API | JWT auth, inventory, cart, orders, dummy pay, staff refunds, reviews and likes, ledger, wallet top-up, refund policy, audit logs, agent flight records |
+| Shop UI | Home, catalog, product, cart, checkout, orders, wallet, returns, terms, inventory, refunds, admin, customer assistant dock |
+| Agent | LangGraph visit memory, live Java reads, handoff, fake confirmed refund, Langfuse tracing, saved flight records |
+| Not in this build | MCP refund server, real assistant refund writes, AGENT token issued by Java, hash-chained audit, multi-agent order and refund subgraphs |
+
+## API
+
+Base path `/api/v1`. Register and login return `accessToken`, `refreshToken`, and `user`. Send `Authorization: Bearer <accessToken>` on authenticated calls.
+
+A missing token is 401. The wrong role is 403. A customer opening another customer's order is 404.
+
+### Public
+
+- `POST /auth/register`
+- `POST /auth/login`
+- `POST /auth/refresh`
+- `GET /inventory`
+- `GET /inventory/{id}/product-reviews`
+- `GET /refund-terms`
+
+### Shopper (`CUSTOMER`, and staff through the role hierarchy)
+
+- `POST /auth/logout`
+- `GET /auth/me` — id, email, name, and role
+- `GET /accounts/me` and `GET /accounts/me/ledger`
+- `POST /accounts/me/wallet` — `{ "amountCents": 2500 }` adds dummy funds from `OPENING_FLOAT`
+- `GET /cart`, `POST /cart/items`, `PATCH /cart/items/{id}`, `DELETE /cart/items/{id}`, `POST /cart/checkout`
+- `POST /orders`, `GET /orders`, `GET /orders/{id}`
+- `POST /orders/{id}/pay` and `/cancel` — only the customer who placed the order
+- `POST /product-reviews`
+- `POST /product-reviews/{id}/likes` and `DELETE /product-reviews/{id}/likes`
+
+### Store manager or admin
+
+- `POST /inventory` and `PATCH /inventory/{id}`
+- `POST /orders/{id}/refund-requests`
+- `GET /refund-requests`
+- `POST /refund-requests/{id}/approve` and `POST /refund-requests/{id}/reject` — only while the request is `PENDING_APPROVAL`
+- `GET /refund-policy`
+
+### Admin
+
+- `GET /accounts`
+- `GET /audit-logs`
+- `GET /agent-turns` and `GET /agent-turns/{turnId}`
+- `GET /users` and `PATCH /users/{id}/role` (not their own role)
+- `DELETE /product-reviews/{id}`
+- `PATCH /refund-policy`
+
+### Agent service
+
+- `POST /agent-turns` — `AGENT_RECORDER` key only
+- `GET /agent/refund-policy` — `AGENT` token only. The agent token is not issued yet
+
+## API catalog
+
+Springdoc writes the OpenAPI document at http://localhost:8095/v3/api-docs. Scalar renders it at http://localhost:8095/scalar. Swagger UI is not included. Scalar documents only the Java API.
+
+The catalog is open on this machine. A successful login, register, or refresh in Scalar fills the bearer field, and later calls send that access token.
+
+## Tests
+
+Java, from `backend/`:
+
+```bash
+mvn test
+```
+
+Agent, from `agent/` with the venv active:
+
+```bash
+pytest
+```
+
+## Postman
+
+Import `postman/CartGenie.postman_collection.json` and run the folder in order with the API up. Use the collection variable `accessToken` (not `access-token`). The run registers a customer, checks out the mouse from the cart, places a second order directly, then checks 403 for a customer inventory patch and refund. The manager is refused for a short refund reason (400), fully refunds the first order (201), and is refused for the audit log, a role change, and the refund policy (403). The admin partially refunds the second order, reads and updates `autoRefundLimitPercent` (then sets it back to 0), reads balances and the audit log, changes the customer's role both ways, and gets 403 when changing their own role.
+
+## Repo layout
+
+```text
+backend/     Spring Boot API, Flyway, docker-compose Postgres
+frontend/    React + Vite shop
+agent/       FastAPI + LangGraph shopping assistant
+docs/        Phase plans and the shop graph picture
+postman/     API collection
+.env.example Key names only. Copy to .env locally
+```

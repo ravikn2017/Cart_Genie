@@ -1,0 +1,14 @@
+---
+description: How to invoke the CartGenie Code Review Companion skill for PR/diff reviews
+alwaysApply: true
+---
+
+# Code Review Companion
+
+For a structured review of branch/PR/diff changes (correctness, tests, style, architecture, security), use the project skill:
+
+**`.cursor/skills/code-review-companion/SKILL.md`**
+
+Trigger phrases: "code review", "PR review", "review diff", "review companion", "review this branch", "Code Review Companion".
+
+The skill loads `.cursor/.rules/` conventions plus its checklist and phase context. Stay read-only unless the user asks for fixes. Do not dump the full checklist into every reply — only when running a review.

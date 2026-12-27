@@ -1,0 +1,74 @@
+from langgraph.graph import END, START, StateGraph
+
+from config import (
+    FRUSTRATION_HANDOFF_COUNT,
+    LOAD_ERROR_HANDOFF_COUNT,
+    UNRESOLVED_HANDOFF_TURNS,
+)
+from nodes.assistant import assistant
+from nodes.bind_customer import bind_customer
+from nodes.explain_result import explain_result
+from nodes.file_refund import file_refund
+from nodes.handoff import handoff
+from nodes.load_shop_context import load_shop_context
+from refund.checks import validate_proposal
+from state.agent_state import AgentState
+
+
+def route_after_bind(state: AgentState) -> str:
+    if not state.get("customer_id"):
+        return END
+    if state.get("handed_off"):
+        return "handoff"
+    return "load_shop_context"
+
+
+def route_after_assistant(state: AgentState) -> str:
+    if state.get("asked_for_person"):
+        return "handoff"
+    if state.get("refund_stall_handoff"):
+        return "handoff"
+    if state.get("refund_ready") and validate_proposal(state) is None:
+        return "file_refund"
+    if state.get("refund_mode"):
+        if int(state.get("load_error_count") or 0) >= LOAD_ERROR_HANDOFF_COUNT:
+            return "handoff"
+        return END
+    if state.get("out_of_scope"):
+        return "handoff"
+    if int(state.get("unresolved_turns") or 0) >= UNRESOLVED_HANDOFF_TURNS:
+        return "handoff"
+    if int(state.get("frustration_count") or 0) >= FRUSTRATION_HANDOFF_COUNT:
+        return "handoff"
+    if int(state.get("load_error_count") or 0) >= LOAD_ERROR_HANDOFF_COUNT:
+        return "handoff"
+    return END
+
+
+def build_shop_graph():
+    graph = StateGraph(AgentState)
+    graph.add_node("bind_customer", bind_customer)
+    graph.add_node("load_shop_context", load_shop_context)
+    graph.add_node("assistant", assistant)
+    graph.add_node("handoff", handoff)
+    graph.add_node("file_refund", file_refund)
+    graph.add_node("explain_result", explain_result)
+    graph.add_edge(START, "bind_customer")
+    graph.add_conditional_edges(
+        "bind_customer",
+        route_after_bind,
+        {"load_shop_context": "load_shop_context", "handoff": "handoff", END: END},
+    )
+    graph.add_edge("load_shop_context", "assistant")
+    graph.add_conditional_edges(
+        "assistant",
+        route_after_assistant,
+        {"handoff": "handoff", "file_refund": "file_refund", END: END},
+    )
+    graph.add_edge("file_refund", "explain_result")
+    graph.add_edge("explain_result", END)
+    graph.add_edge("handoff", END)
+    return graph.compile()
+
+
+compiled_graph = build_shop_graph()

@@ -1,0 +1,114 @@
+import { useEffect, useState } from 'react';
+import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle } from '@mui/material';
+import { Link, useParams } from 'react-router-dom';
+import StatusChip from '@/components/StatusChip';
+import { useAuth } from '@/hooks/useAuth';
+import { cancelOrder, fetchOrder, payOrder } from '@/services/orderApi';
+import { getErrorMessage } from '@/services/httpClient';
+import type { Order } from '@/types/shop';
+import { formatCents, formatWhen, lineTotalCents, notifyMoneyMoved } from '@/utils/money';
+import styles from './orders.module.css';
+
+export default function OrderDetailPage() {
+  const { id = '' } = useParams();
+  const { user } = useAuth();
+  const [order, setOrder] = useState<Order | null>(null);
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState<'pay' | 'cancel' | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    fetchOrder(id)
+      .then((next) => {
+        if (mounted) {
+          setOrder(next);
+        }
+      })
+      .catch((err: unknown) => {
+        if (mounted) {
+          setError(getErrorMessage(err));
+        }
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [id]);
+
+  const confirm = async () => {
+    if (!pending) {
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const next = pending === 'pay' ? await payOrder(id) : await cancelOrder(id);
+      if (pending === 'pay') {
+        notifyMoneyMoved();
+      }
+      setOrder(next);
+      setPending(null);
+    } catch (err) {
+      setError(getErrorMessage(err));
+      setPending(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!order && error) {
+    return <Alert severity="error">{error}</Alert>;
+  }
+
+  if (!order) {
+    return <p>Loading the order…</p>;
+  }
+
+  const owns = user?.id === order.userId;
+  const unpaid = order.status === 'PENDING_PAYMENT';
+
+  return (
+    <div className={`${styles.page} ${styles.detail}`}>
+      <header>
+        <p className={styles.kicker}>Order</p>
+        <h1>{formatCents(order.totalCents)}</h1>
+        <p className={styles.muted}>{formatWhen(order.createdAt)}</p>
+        <StatusChip status={order.status} />
+        {order.refundedCents > 0 ? <p className={styles.muted}>Refunded {formatCents(order.refundedCents)}</p> : null}
+      </header>
+      {error ? <Alert severity="error">{error}</Alert> : null}
+      <div className={styles.lines}>
+        {order.items.map((item) => (
+          <article key={item.id} className={styles.line}>
+            <div>
+              <h2>{item.name}</h2>
+              <p>{item.quantity} × {formatCents(item.unitPriceCents)}</p>
+            </div>
+            <strong>{formatCents(lineTotalCents(item))}</strong>
+          </article>
+        ))}
+      </div>
+      {owns && unpaid ? (
+        <div className={styles.actions}>
+          <Button variant="outlined" onClick={() => setPending('cancel')}>Cancel</Button>
+          <Button variant="contained" onClick={() => setPending('pay')}>Pay {formatCents(order.totalCents)}</Button>
+        </div>
+      ) : null}
+      <Button component={Link} to="/orders">All orders</Button>
+      <Dialog open={pending !== null} onClose={() => setPending(null)}>
+        <DialogTitle>{pending === 'pay' ? 'Pay this order?' : 'Cancel this order?'}</DialogTitle>
+        <DialogContent>
+          {pending === 'pay'
+            ? 'The total moves from your balance to the shop.'
+            : 'Stock goes back. No money moves.'}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setPending(null)}>Keep it</Button>
+          <Button variant="contained" onClick={() => void confirm()} disabled={busy}>
+            {busy ? 'Working…' : 'Confirm'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </div>
+  );
+}

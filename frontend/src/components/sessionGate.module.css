@@ -1,0 +1,6 @@
+.gate {
+  min-height: 40vh;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}

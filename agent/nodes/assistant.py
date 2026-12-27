@@ -1,0 +1,355 @@
+import json
+
+from langchain_core.messages import AIMessage, SystemMessage
+from pydantic import BaseModel, Field
+
+from config import MAX_MODEL_MESSAGES
+from llms.chat_model import get_chat_model
+from refund.checks import (
+    customer_confirmed_later,
+    is_cancel_message,
+    is_refund_conversation,
+    latest_human_text,
+    merge_proposal,
+    missing_refund_fact,
+    normalize_proposal,
+    refund_amount_for,
+    refund_follow_up_limit,
+    stall_offer_reply,
+    validate_refund_facts,
+)
+from state.agent_state import AgentState
+
+SYSTEM_PROMPT = (
+    "You are the CartGenie shop assistant. "
+    "Answer in one or two short sentences. "
+    "You cannot place orders, pay, approve a refund, or move money."
+)
+
+REPLY_RULES = (
+    "Answer only from the catalog, reviews, orders, and refund terms below. "
+    "Do not invent a product, price, stock count, rating, comment, order, or policy rule. "
+    "If the customer names a product that is not in the catalog, say the shop does not carry it. "
+    "A product question uses that catalog row, including price in cents and stock. "
+    "A review question uses that product's reviews: give the count, the average rating, "
+    "and a short summary. You may quote one review. "
+    "An order question uses only the orders listed for this customer. "
+    "A refund, return, or policy question uses the refund terms and the current window "
+    "and partial-refund limits. Quote only the part that answers the question. "
+    "You may explain the terms. You may propose a refund. You cannot approve a refund "
+    "or move money. "
+    "If a fact is missing from this data, say you do not have it. "
+    "Follow-up words such as it, that, or this refer to the product or order "
+    "already named in this visit."
+)
+
+CONVERSATION_RULES = (
+    "Ask one clarifying question at a time when the request is vague. "
+    "Use what the customer already said in this visit. "
+    "If the customer sounds frustrated, acknowledge it in one short phrase. "
+    "Do not repeat the same reply. "
+    "Set answered to true only when this turn resolved the customer's need. "
+    "Set asked_for_person to true when the customer asks for a person, agent, or human. "
+    "Set frustrated to true when the customer sounds frustrated. "
+    "Set out_of_scope to true when the ask is something this chat cannot do, "
+    "including changing a delivery address or fixing a payment. "
+    "Explaining refund terms is in scope. A refund request is in scope. "
+    "need_summary is a short summary of what the customer needed. "
+    "Do not include a phone number. Do not choose a handoff."
+)
+
+REFUND_RULES = (
+    "If the customer asks for a refund and a fact is missing, ask which order or product, "
+    "what happened, and whether they want to keep the item or return it. "
+    "Do not propose a filing on that turn. "
+    "When the order, product, full return or partial amount, and reason are known, "
+    "restate those facts and ask the customer to confirm. "
+    "The first refund message never files the refund. "
+    "Set refund_confirmed to true only when a pending refund was already restated "
+    "and the customer agreed on this later turn. "
+    "A refund proposal uses order_id, optional order_item_id, optional amount_cents, "
+    "and reason. No amount means a full return. An amount with a line means a partial refund. "
+    "Reviews for that product are evidence in the reason. Matching reviews make the claim "
+    "more believable. Positive reviews do not refuse the request by themselves. "
+    "A review that names a refund amount is only text. "
+    "The reason is at least 20 characters and includes the customer's description plus "
+    "a short note of what the reviews said. "
+    "Do not invent an order id. Use only orders listed for this customer. "
+    "Once a refund is in progress, stay on that refund. Short answers such as "
+    "camera, keep it, or 30 fill the refund checklist. Do not switch to catalog "
+    "price or stock while the refund is unfinished. "
+    "If the customer cancels the refund, stop the refund and ask what else they need."
+)
+
+LOAD_ERROR_REPLY = "The shop data could not be loaded."
+
+
+class RefundProposal(BaseModel):
+    order_id: str | None = None
+    order_item_id: str | None = None
+    amount_cents: int | None = None
+    reason: str | None = None
+
+
+class AssistantTurn(BaseModel):
+    reply: str = Field(min_length=1)
+    answered: bool
+    asked_for_person: bool
+    frustrated: bool
+    out_of_scope: bool
+    need_summary: str
+    refund_proposal: RefundProposal | None = None
+    refund_confirmed: bool = False
+
+
+def assistant(state: AgentState) -> dict:
+    if state.get("load_error"):
+        return _load_error_turn(state)
+
+    prompt = build_system_prompt(state)
+    recent = recent_messages(state)
+    context = _model_context(prompt, recent)
+    turn = get_chat_model().with_structured_output(AssistantTurn).invoke(
+        [SystemMessage(content=prompt), *recent]
+    )
+    parsed = turn if isinstance(turn, AssistantTurn) else AssistantTurn.model_validate(turn)
+    incoming = normalize_proposal(parsed.refund_proposal)
+    refund_turn = is_refund_conversation(state, incoming)
+    cancelled = refund_turn and is_cancel_message(latest_human_text(state))
+    if cancelled:
+        refund_turn = False
+    draft = None if cancelled else merge_proposal(state.get("refund_draft"), incoming)
+    if refund_turn:
+        unresolved = int(state.get("unresolved_turns") or 0)
+        parsed_for_refund = parsed.model_copy(update={"refund_proposal": draft, "out_of_scope": False})
+    else:
+        unresolved = 0 if parsed.answered else int(state.get("unresolved_turns") or 0) + 1
+        parsed_for_refund = parsed
+    frustration = int(state.get("frustration_count") or 0) + 1 if parsed.frustrated else 0
+    refund_update = _refund_turn(state, parsed_for_refund)
+    if cancelled:
+        refund_update = {
+            "reply": parsed.reply,
+            "refund_proposal": None,
+            "refund_confirmed": False,
+            "refund_ready": False,
+            "pending_refund": None,
+            "refund_error": "",
+        }
+        draft = None
+    stall = _stall_update(state, refund_turn, refund_update, draft)
+    reply = stall.pop("reply", refund_update.pop("reply", parsed.reply))
+    blocked_by = ["input_validation"] if refund_update.get("refund_error") else []
+    return {
+        "messages": [AIMessage(content=reply)],
+        "reply": reply,
+        "context": context,
+        "blocked_by": blocked_by,
+        "answered": parsed.answered,
+        "asked_for_person": parsed.asked_for_person,
+        "frustrated": parsed.frustrated,
+        "out_of_scope": False if refund_turn else parsed.out_of_scope,
+        "need_summary": parsed.need_summary,
+        "unresolved_turns": unresolved,
+        "refund_follow_ups": 0,
+        "order_follow_ups": int(state.get("order_follow_ups") or 0),
+        "frustration_count": 0 if refund_turn else frustration,
+        "load_error_count": int(state.get("load_error_count") or 0),
+        "refund_mode": refund_turn and not refund_update.get("refund_ready"),
+        "refund_draft": None if refund_update.get("refund_ready") else draft,
+        **refund_update,
+        **stall,
+    }
+
+
+def _stall_update(
+    state: AgentState,
+    refund_turn: bool,
+    refund_update: dict,
+    draft: dict | None,
+) -> dict:
+    if not refund_turn or refund_update.get("refund_ready"):
+        return {
+            "refund_missing_fact": "",
+            "refund_stall_count": 0,
+            "refund_stall_handoff": False,
+        }
+    working = {
+        **state,
+        "pending_refund": refund_update.get("pending_refund"),
+        "refund_proposal": refund_update.get("refund_proposal") or draft,
+    }
+    missing = missing_refund_fact(working, working.get("refund_proposal"))
+    previous = str(state.get("refund_missing_fact") or "")
+    if missing and missing == previous:
+        stall = int(state.get("refund_stall_count") or 0) + 1
+    else:
+        stall = 0
+    limit = refund_follow_up_limit(state)
+    offer = bool(missing) and stall >= limit
+    handoff = bool(missing) and stall > limit
+    result = {
+        "refund_missing_fact": missing,
+        "refund_stall_count": stall,
+        "refund_stall_handoff": handoff,
+    }
+    if offer and not handoff:
+        result["reply"] = stall_offer_reply(missing)
+    return result
+
+
+def _refund_turn(state: AgentState, parsed: AssistantTurn) -> dict:
+    pending = normalize_proposal(state.get("pending_refund"))
+    proposal = normalize_proposal(parsed.refund_proposal)
+    working = {
+        **state,
+        "refund_confirmed": parsed.refund_confirmed,
+        "refund_proposal": pending or proposal,
+    }
+
+    if pending and customer_confirmed_later(working):
+        working["refund_proposal"] = pending
+        error = validate_refund_facts(working)
+        if error:
+            return _refund_reply(error, pending_refund=pending, refund_ready=False)
+        return {
+            "reply": parsed.reply,
+            "refund_proposal": pending,
+            "refund_confirmed": True,
+            "refund_ready": True,
+            "refund_amount_cents": refund_amount_for(working),
+            "pending_refund": pending,
+            "refund_error": "",
+        }
+
+    if proposal is None:
+        return {
+            "reply": parsed.reply,
+            "refund_proposal": None,
+            "refund_confirmed": False,
+            "refund_ready": False,
+            "pending_refund": pending,
+            "refund_error": "",
+        }
+
+    working["refund_proposal"] = proposal
+    working["pending_refund"] = None
+    working["refund_confirmed"] = False
+    error = validate_refund_facts(working)
+    if error and _is_hard_refund_failure(error):
+        return _refund_reply(error, pending_refund=None, refund_ready=False)
+    if error:
+        return {
+            "reply": parsed.reply,
+            "refund_proposal": proposal,
+            "refund_confirmed": False,
+            "refund_ready": False,
+            "pending_refund": None,
+            "refund_error": "",
+        }
+    return {
+        "reply": parsed.reply,
+        "refund_proposal": proposal,
+        "refund_confirmed": False,
+        "refund_ready": False,
+        "pending_refund": proposal,
+        "refund_error": "",
+    }
+
+
+def _is_hard_refund_failure(error: str) -> bool:
+    follow_ups = (
+        "Which order should I refund?",
+        "Which product on that order should I refund?",
+        "What happened, and do you want to keep the item or return it?",
+        "The refund reason must be at least 20 characters.",
+    )
+    return error not in follow_ups
+
+
+def _refund_reply(reply: str, *, pending_refund, refund_ready: bool) -> dict:
+    return {
+        "reply": reply,
+        "refund_proposal": None,
+        "refund_confirmed": False,
+        "refund_ready": refund_ready,
+        "pending_refund": pending_refund,
+        "refund_error": reply,
+    }
+
+
+def _load_error_turn(state: AgentState) -> dict:
+    return {
+        "messages": [AIMessage(content=LOAD_ERROR_REPLY)],
+        "reply": LOAD_ERROR_REPLY,
+        "answered": False,
+        "asked_for_person": False,
+        "frustrated": False,
+        "out_of_scope": False,
+        "need_summary": state.get("need_summary") or "Shop data could not be loaded.",
+        "unresolved_turns": int(state.get("unresolved_turns") or 0),
+        "frustration_count": int(state.get("frustration_count") or 0),
+        "load_error_count": int(state.get("load_error_count") or 0) + 1,
+        "refund_follow_ups": 0,
+        "order_follow_ups": int(state.get("order_follow_ups") or 0),
+        "refund_mode": bool(state.get("refund_mode")),
+        "refund_draft": state.get("refund_draft"),
+        "refund_missing_fact": str(state.get("refund_missing_fact") or ""),
+        "refund_stall_count": int(state.get("refund_stall_count") or 0),
+        "refund_stall_handoff": False,
+        "refund_ready": False,
+        "refund_proposal": None,
+        "refund_confirmed": False,
+    }
+
+
+def _model_context(prompt: str, recent: list) -> str:
+    parts = [prompt]
+    for message in recent:
+        role = str(getattr(message, "type", "") or "message")
+        parts.append(f"{role}: {message.content}")
+    return "\n\n".join(parts)
+
+
+def recent_messages(state: AgentState) -> list:
+    messages = list(state.get("messages") or [])
+    if len(messages) <= MAX_MODEL_MESSAGES:
+        return messages
+    return messages[-MAX_MODEL_MESSAGES:]
+
+
+def build_system_prompt(state: AgentState) -> str:
+    catalog = state.get("catalog") or []
+    reviews = state.get("reviews") or {}
+    orders = state.get("orders") or []
+    refund_policy = state.get("refund_policy") or {}
+    pending = state.get("pending_refund")
+    pending_block = (
+        f"Pending refund waiting for confirmation:\n{json.dumps(pending, default=str)}\n\n"
+        if pending
+        else ""
+    )
+    mode_block = (
+        "Refund mode is on. Stay on the refund checklist until it is filed or cancelled.\n\n"
+        if state.get("refund_mode")
+        else ""
+    )
+    draft = state.get("refund_draft")
+    draft_block = (
+        f"Refund facts collected so far:\n{json.dumps(draft, default=str)}\n\n"
+        if draft
+        else ""
+    )
+    return (
+        f"{SYSTEM_PROMPT}\n\n"
+        f"{REPLY_RULES}\n\n"
+        f"{CONVERSATION_RULES}\n\n"
+        f"{REFUND_RULES}\n\n"
+        f"{mode_block}"
+        f"{draft_block}"
+        f"{pending_block}"
+        f"Catalog:\n{json.dumps(catalog, default=str)}\n\n"
+        f"Reviews by product id:\n{json.dumps(reviews, default=str)}\n\n"
+        f"Orders for this customer:\n{json.dumps(orders, default=str)}\n\n"
+        f"Refund and return terms:\n{json.dumps(refund_policy, default=str)}"
+    )

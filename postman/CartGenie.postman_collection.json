@@ -1,0 +1,904 @@
+{
+  "info": {
+    "name": "CartGenie",
+    "description": "Shop flow against http://localhost:8095. Run the requests in order. Collection variable is accessToken. The first order is a cart checkout. The second is a direct order. The manager files a full refund request with a reason. The admin files a partial refund and rounds autoRefundLimitPercent back to 0. Local users: admin@cartgenie.local / admin123 and manager@cartgenie.local / manager123.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {"key": "baseUrl", "value": "http://localhost:8095"},
+    {"key": "accessToken", "value": ""},
+    {"key": "refreshToken", "value": ""},
+    {"key": "managerAccessToken", "value": ""},
+    {"key": "adminAccessToken", "value": ""},
+    {"key": "email", "value": ""},
+    {"key": "password", "value": "password123"},
+    {"key": "customerUserId", "value": ""},
+    {"key": "adminUserId", "value": ""},
+    {"key": "inventoryId", "value": ""},
+    {"key": "reviewId", "value": ""},
+    {"key": "priceCents", "value": ""},
+    {"key": "orderId", "value": ""},
+    {"key": "orderId2", "value": ""},
+    {"key": "orderItemId", "value": ""},
+    {"key": "spentCents", "value": "0"}
+  ],
+  "item": [
+    {
+      "name": "Register",
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "url": "{{baseUrl}}/api/v1/auth/register",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"customer{{$timestamp}}@cartgenie.test\",\n  \"password\": \"{{password}}\",\n  \"name\": \"Test Customer\"\n}"
+        }
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('registered', function () {",
+            "  pm.response.to.have.status(201);",
+            "  const body = pm.response.json();",
+            "  pm.expect(body.user.role).to.eql('CUSTOMER');",
+            "  pm.collectionVariables.set('accessToken', body.accessToken);",
+            "  pm.collectionVariables.set('refreshToken', body.refreshToken);",
+            "  pm.collectionVariables.set('email', body.user.email);",
+            "  pm.collectionVariables.set('customerUserId', body.user.id);",
+            "  pm.collectionVariables.set('spentCents', '0');",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Login",
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "url": "{{baseUrl}}/api/v1/auth/login",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}"
+        }
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('logged in', function () {",
+            "  pm.response.to.have.status(200);",
+            "  const body = pm.response.json();",
+            "  pm.collectionVariables.set('accessToken', body.accessToken);",
+            "  pm.collectionVariables.set('refreshToken', body.refreshToken);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Refresh",
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "url": "{{baseUrl}}/api/v1/auth/refresh",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}"
+        }
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('rotated', function () {",
+            "  pm.response.to.have.status(200);",
+            "  const body = pm.response.json();",
+            "  pm.collectionVariables.set('accessToken', body.accessToken);",
+            "  pm.collectionVariables.set('refreshToken', body.refreshToken);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "List inventory",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/inventory"
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('catalog', function () {",
+            "  pm.response.to.have.status(200);",
+            "  const mouse = pm.response.json().find((item) => item.sku === 'MOUSE');",
+            "  pm.expect(mouse).to.be.an('object');",
+            "  pm.expect(mouse.brand).to.eql('Logitech');",
+            "  pm.expect(mouse.category).to.eql('Electronics');",
+            "  pm.expect(mouse.imageUrl).to.be.a('string');",
+            "  pm.expect(mouse.reviewCount).to.be.a('number');",
+            "  pm.collectionVariables.set('inventoryId', mouse.id);",
+            "  pm.collectionVariables.set('priceCents', String(mouse.priceCents));",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Add to cart",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{accessToken}}", "type": "string"}]},
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "url": "{{baseUrl}}/api/v1/cart/items",
+        "body": {"mode": "raw", "raw": "{\n  \"inventoryId\": \"{{inventoryId}}\",\n  \"quantity\": 1\n}"}
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('added to cart', function () {",
+            "  pm.response.to.have.status(200);",
+            "  pm.expect(pm.response.json().items).to.have.lengthOf(1);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Checkout",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{accessToken}}", "type": "string"}]},
+        "method": "POST",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/cart/checkout"
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('checked out', function () {",
+            "  pm.response.to.have.status(201);",
+            "  const body = pm.response.json();",
+            "  pm.expect(body.status).to.eql('PENDING_PAYMENT');",
+            "  pm.collectionVariables.set('orderId', body.id);",
+            "  const spent = Number(pm.collectionVariables.get('spentCents')) + body.totalCents;",
+            "  pm.collectionVariables.set('spentCents', String(spent));",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Pay order",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{accessToken}}", "type": "string"}]},
+        "method": "POST",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/orders/{{orderId}}/pay"
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('paid', function () {",
+            "  pm.response.to.have.status(200);",
+            "  pm.expect(pm.response.json().status).to.eql('PAID');",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Place second order",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{accessToken}}", "type": "string"}]},
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "url": "{{baseUrl}}/api/v1/orders",
+        "body": {"mode": "raw", "raw": "{\n  \"items\": [\n    {\"inventoryId\": \"{{inventoryId}}\", \"quantity\": 1}\n  ]\n}"}
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('second order placed', function () {",
+            "  pm.response.to.have.status(201);",
+            "  const body = pm.response.json();",
+            "  pm.collectionVariables.set('orderId2', body.id);",
+            "  pm.collectionVariables.set('orderItemId', body.items[0].id);",
+            "  const spent = Number(pm.collectionVariables.get('spentCents')) + body.totalCents;",
+            "  pm.collectionVariables.set('spentCents', String(spent));",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Pay second order",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{accessToken}}", "type": "string"}]},
+        "method": "POST",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/orders/{{orderId2}}/pay"
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('second order paid', function () {",
+            "  pm.response.to.have.status(200);",
+            "  pm.expect(pm.response.json().status).to.eql('PAID');",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Check balance",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{accessToken}}", "type": "string"}]},
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/accounts/me"
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('balance after both payments', function () {",
+            "  pm.response.to.have.status(200);",
+            "  const expected = 50000 - Number(pm.collectionVariables.get('spentCents'));",
+            "  pm.expect(pm.response.json().balanceCents).to.eql(expected);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Review product",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{accessToken}}", "type": "string"}]},
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "url": "{{baseUrl}}/api/v1/product-reviews",
+        "body": {"mode": "raw", "raw": "{\n  \"inventoryId\": \"{{inventoryId}}\",\n  \"rating\": 5,\n  \"comment\": \"Works well\"\n}"}
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('reviewed', function () {",
+            "  pm.response.to.have.status(201);",
+            "  const body = pm.response.json();",
+            "  pm.expect(body.rating).to.eql(5);",
+            "  pm.expect(body.likeCount).to.eql(0);",
+            "  pm.collectionVariables.set('reviewId', body.id);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Like review",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{accessToken}}", "type": "string"}]},
+        "method": "POST",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/product-reviews/{{reviewId}}/likes"
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('liked once', function () {",
+            "  pm.response.to.have.status(200);",
+            "  pm.expect(pm.response.json().likeCount).to.eql(1);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Like review again",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{accessToken}}", "type": "string"}]},
+        "method": "POST",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/product-reviews/{{reviewId}}/likes"
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('second like stays one', function () {",
+            "  pm.response.to.have.status(200);",
+            "  pm.expect(pm.response.json().likeCount).to.eql(1);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Customer adjust stock",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{accessToken}}", "type": "string"}]},
+        "method": "PATCH",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "url": "{{baseUrl}}/api/v1/inventory/{{inventoryId}}",
+        "body": {"mode": "raw", "raw": "{\n  \"stockQuantity\": 1\n}"}
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('customer cannot change stock', function () {",
+            "  pm.response.to.have.status(403);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Customer refund",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{accessToken}}", "type": "string"}]},
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "url": "{{baseUrl}}/api/v1/orders/{{orderId}}/refund-requests",
+        "body": {"mode": "raw", "raw": "{\n  \"reason\": \"Item arrived damaged and the customer asked for money back\"\n}"}
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('customer cannot refund', function () {",
+            "  pm.response.to.have.status(403);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Customer read refund policy",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{accessToken}}", "type": "string"}]},
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/refund-policy"
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('customer cannot read the refund rules', function () {",
+            "  pm.response.to.have.status(403);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Logout",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{accessToken}}", "type": "string"}]},
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "url": "{{baseUrl}}/api/v1/auth/logout",
+        "body": {"mode": "raw", "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}"}
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('logged out', function () {",
+            "  pm.response.to.have.status(204);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Manager login",
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "url": "{{baseUrl}}/api/v1/auth/login",
+        "body": {"mode": "raw", "raw": "{\n  \"email\": \"manager@cartgenie.local\",\n  \"password\": \"manager123\"\n}"}
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('manager logged in', function () {",
+            "  pm.response.to.have.status(200);",
+            "  const body = pm.response.json();",
+            "  pm.expect(body.user.role).to.eql('STORE_MANAGER');",
+            "  pm.collectionVariables.set('managerAccessToken', body.accessToken);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Manager adjust stock",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{managerAccessToken}}", "type": "string"}]},
+        "method": "PATCH",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "url": "{{baseUrl}}/api/v1/inventory/{{inventoryId}}",
+        "body": {"mode": "raw", "raw": "{\n  \"stockQuantity\": 40,\n  \"priceCents\": {{priceCents}}\n}"}
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('manager adjusted stock', function () {",
+            "  pm.response.to.have.status(200);",
+            "  pm.expect(pm.response.json().stockQuantity).to.eql(40);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Manager refund reason too short",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{managerAccessToken}}", "type": "string"}]},
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "url": "{{baseUrl}}/api/v1/orders/{{orderId}}/refund-requests",
+        "body": {"mode": "raw", "raw": "{\n  \"reason\": \"refund\"\n}"}
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('short refund reason is rejected', function () {",
+            "  pm.response.to.have.status(400);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Manager refund",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{managerAccessToken}}", "type": "string"}]},
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "url": "{{baseUrl}}/api/v1/orders/{{orderId}}/refund-requests",
+        "body": {"mode": "raw", "raw": "{\n  \"reason\": \"Item arrived damaged and the customer asked for money back\"\n}"}
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('manager refunded', function () {",
+            "  pm.response.to.have.status(201);",
+            "  const body = pm.response.json();",
+            "  pm.expect(body.status).to.eql('APPROVED');",
+            "  pm.expect(body.orderStatus).to.eql('REFUNDED');",
+            "  pm.expect(body.reason.length).to.be.at.least(20);",
+            "  pm.expect(body.decidedByUserId).to.be.a('string');",
+            "  pm.collectionVariables.set('refundRequestId', body.id);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Manager list refund requests",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{managerAccessToken}}", "type": "string"}]},
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/refund-requests"
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('manager can list refund requests', function () {",
+            "  pm.response.to.have.status(200);",
+            "  const rows = pm.response.json();",
+            "  const filed = rows.find((row) => row.id === pm.collectionVariables.get('refundRequestId'));",
+            "  pm.expect(filed).to.be.an('object');",
+            "  pm.expect(filed.productName).to.be.a('string');",
+            "  pm.expect(filed.status).to.eql('APPROVED');",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Manager read audit log",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{managerAccessToken}}", "type": "string"}]},
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/audit-logs"
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('manager cannot read audit', function () {",
+            "  pm.response.to.have.status(403);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Manager change role",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{managerAccessToken}}", "type": "string"}]},
+        "method": "PATCH",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "url": "{{baseUrl}}/api/v1/users/{{customerUserId}}/role",
+        "body": {"mode": "raw", "raw": "{\n  \"role\": \"STORE_MANAGER\"\n}"}
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('manager cannot change a role', function () {",
+            "  pm.response.to.have.status(403);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Admin login",
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "url": "{{baseUrl}}/api/v1/auth/login",
+        "body": {"mode": "raw", "raw": "{\n  \"email\": \"admin@cartgenie.local\",\n  \"password\": \"admin123\"\n}"}
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('admin logged in', function () {",
+            "  pm.response.to.have.status(200);",
+            "  const body = pm.response.json();",
+            "  pm.expect(body.user.role).to.eql('ADMIN');",
+            "  pm.collectionVariables.set('adminAccessToken', body.accessToken);",
+            "  pm.collectionVariables.set('adminUserId', body.user.id);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Admin adjust stock",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{adminAccessToken}}", "type": "string"}]},
+        "method": "PATCH",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "url": "{{baseUrl}}/api/v1/inventory/{{inventoryId}}",
+        "body": {"mode": "raw", "raw": "{\n  \"stockQuantity\": 41\n}"}
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('admin adjusted stock', function () {",
+            "  pm.response.to.have.status(200);",
+            "  pm.expect(pm.response.json().stockQuantity).to.eql(41);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Admin partial refund",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{adminAccessToken}}", "type": "string"}]},
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "url": "{{baseUrl}}/api/v1/orders/{{orderId2}}/refund-requests",
+        "body": {"mode": "raw", "raw": "{\n  \"reason\": \"Partial goodwill refund for the mouse, customer keeps the item\",\n  \"orderItemId\": \"{{orderItemId}}\",\n  \"amountCents\": {{priceCents}}\n}"}
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('admin partial refund', function () {",
+            "  pm.response.to.have.status(201);",
+            "  const body = pm.response.json();",
+            "  pm.expect(body.status).to.eql('APPROVED');",
+            "  pm.expect(body.orderStatus).to.eql('PARTIALLY_REFUNDED');",
+            "  pm.expect(body.orderItemId).to.eql(pm.collectionVariables.get('orderItemId'));",
+            "  pm.expect(body.refundedCents).to.eql(Number(pm.collectionVariables.get('priceCents')));",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Read platform cash",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{adminAccessToken}}", "type": "string"}]},
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/accounts"
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('balances stay whole', function () {",
+            "  pm.response.to.have.status(200);",
+            "  const accounts = pm.response.json();",
+            "  const cash = accounts.find((account) => account.code === 'PLATFORM_CASH');",
+            "  pm.expect(cash).to.be.an('object');",
+            "  const sum = accounts.reduce((total, account) => total + account.balanceCents, 0);",
+            "  pm.expect(sum).to.eql(100000000);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Admin promote customer",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{adminAccessToken}}", "type": "string"}]},
+        "method": "PATCH",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "url": "{{baseUrl}}/api/v1/users/{{customerUserId}}/role",
+        "body": {"mode": "raw", "raw": "{\n  \"role\": \"STORE_MANAGER\"\n}"}
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('customer promoted', function () {",
+            "  pm.response.to.have.status(200);",
+            "  pm.expect(pm.response.json().role).to.eql('STORE_MANAGER');",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Admin restore customer",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{adminAccessToken}}", "type": "string"}]},
+        "method": "PATCH",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "url": "{{baseUrl}}/api/v1/users/{{customerUserId}}/role",
+        "body": {"mode": "raw", "raw": "{\n  \"role\": \"CUSTOMER\"\n}"}
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('customer restored', function () {",
+            "  pm.response.to.have.status(200);",
+            "  pm.expect(pm.response.json().role).to.eql('CUSTOMER');",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Admin change own role",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{adminAccessToken}}", "type": "string"}]},
+        "method": "PATCH",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "url": "{{baseUrl}}/api/v1/users/{{adminUserId}}/role",
+        "body": {"mode": "raw", "raw": "{\n  \"role\": \"STORE_MANAGER\"\n}"}
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('admin cannot change own role', function () {",
+            "  pm.response.to.have.status(403);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Manager read refund policy",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{managerAccessToken}}", "type": "string"}]},
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/refund-policy"
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('manager can read the refund rules', function () {",
+            "  pm.response.to.have.status(200);",
+            "  const body = pm.response.json();",
+            "  pm.expect(body.refundWindowDays).to.eql(30);",
+            "  pm.expect(body.allowPartialRefund).to.eql(true);",
+            "  pm.expect(body.maxPartialPercent).to.eql(50);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Read refund policy",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{adminAccessToken}}", "type": "string"}]},
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/refund-policy"
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('refund rules start at the defaults', function () {",
+            "  pm.response.to.have.status(200);",
+            "  const body = pm.response.json();",
+            "  pm.expect(body.autoRefundLimitPercent).to.eql(0);",
+            "  pm.expect(body.refundWindowDays).to.eql(30);",
+            "  pm.expect(body.allowPartialRefund).to.eql(true);",
+            "  pm.expect(body.maxPartialPercent).to.eql(50);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Manager update refund policy",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{managerAccessToken}}", "type": "string"}]},
+        "method": "PATCH",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "url": "{{baseUrl}}/api/v1/refund-policy",
+        "body": {"mode": "raw", "raw": "{\n  \"autoRefundLimitPercent\": 25\n}"}
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('manager cannot set the auto refund limit', function () {",
+            "  pm.response.to.have.status(403);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Admin set refund policy",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{adminAccessToken}}", "type": "string"}]},
+        "method": "PATCH",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "url": "{{baseUrl}}/api/v1/refund-policy",
+        "body": {"mode": "raw", "raw": "{\n  \"autoRefundLimitPercent\": 25\n}"}
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('admin sets the auto refund limit', function () {",
+            "  pm.response.to.have.status(200);",
+            "  pm.expect(pm.response.json().autoRefundLimitPercent).to.eql(25);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Read updated refund policy",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{adminAccessToken}}", "type": "string"}]},
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/refund-policy"
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('auto refund limit was saved', function () {",
+            "  pm.response.to.have.status(200);",
+            "  pm.expect(pm.response.json().autoRefundLimitPercent).to.eql(25);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Admin restore refund policy",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{adminAccessToken}}", "type": "string"}]},
+        "method": "PATCH",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "url": "{{baseUrl}}/api/v1/refund-policy",
+        "body": {"mode": "raw", "raw": "{\n  \"autoRefundLimitPercent\": 0\n}"}
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('auto refund limit restored to 0', function () {",
+            "  pm.response.to.have.status(200);",
+            "  pm.expect(pm.response.json().autoRefundLimitPercent).to.eql(0);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Read audit log",
+      "request": {
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{adminAccessToken}}", "type": "string"}]},
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/audit-logs"
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('audit log', function () {",
+            "  pm.response.to.have.status(200);",
+            "  const logs = pm.response.json();",
+            "  pm.expect(logs.some((entry) => entry.action === 'PAYMENT')).to.eql(true);",
+            "  pm.expect(logs.some((entry) => entry.action === 'REFUND_APPROVED' && entry.actorRole === 'STORE_MANAGER')).to.eql(true);",
+            "  pm.expect(logs.some((entry) => entry.action === 'REFUND_APPROVED' && entry.actorRole === 'ADMIN')).to.eql(true);",
+            "  pm.expect(logs.some((entry) => entry.action === 'ROLE_CHANGED')).to.eql(true);",
+            "});"
+          ]
+        }
+      }]
+    }
+  ]
+}

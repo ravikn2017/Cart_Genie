@@ -1,0 +1,60 @@
+package com.cartgenie.service;
+
+import com.cartgenie.dto.AuditLogResponse;
+import com.cartgenie.entity.AuditLog;
+import com.cartgenie.entity.Role;
+import com.cartgenie.entity.User;
+import com.cartgenie.exception.ForbiddenException;
+import com.cartgenie.repository.AuditLogRepository;
+import com.cartgenie.security.CurrentUser;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class AuditService {
+
+    public static final String REGISTER = "REGISTER";
+    public static final String ORDER_PLACED = "ORDER_PLACED";
+    public static final String PAYMENT = "PAYMENT";
+    public static final String CANCEL = "CANCEL";
+    public static final String REFUND_APPROVED = "REFUND_APPROVED";
+    public static final String REFUND_REJECTED = "REFUND_REJECTED";
+    public static final String INVENTORY_CREATED = "INVENTORY_CREATED";
+    public static final String INVENTORY_UPDATED = "INVENTORY_UPDATED";
+    public static final String REVIEW_CREATED = "REVIEW_CREATED";
+    public static final String REVIEW_DELETED = "REVIEW_DELETED";
+    public static final String ROLE_CHANGED = "ROLE_CHANGED";
+    public static final String FUNDS_ADDED = "FUNDS_ADDED";
+
+    private final AuditLogRepository auditLogRepository;
+    private final CurrentUser currentUser;
+
+    public AuditService(AuditLogRepository auditLogRepository, CurrentUser currentUser) {
+        this.auditLogRepository = auditLogRepository;
+        this.currentUser = currentUser;
+    }
+
+    @Transactional
+    public void record(User actor, Role actorRole, String action, String entityType, UUID entityId, String detail) {
+        AuditLog log = new AuditLog();
+        log.setActor(actor);
+        log.setActorRole(actorRole);
+        log.setAction(action);
+        log.setEntityType(entityType);
+        log.setEntityId(entityId);
+        log.setDetail(detail);
+        auditLogRepository.save(log);
+    }
+
+    @Transactional(readOnly = true)
+    public List<AuditLogResponse> listForAdmin() {
+        if (currentUser.requireDetails().getRole() != Role.ADMIN) {
+            throw new ForbiddenException("Admin role required");
+        }
+        return auditLogRepository.findAllByOrderByCreatedAtDesc().stream()
+                .map(AuditLogResponse::from)
+                .toList();
+    }
+}

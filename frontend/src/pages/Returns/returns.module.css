@@ -1,0 +1,46 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.kicker {
+  margin: 0;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--copper);
+  font-size: 0.78rem;
+}
+
+.page h1 {
+  margin: 0.2rem 0;
+  font-size: clamp(2.4rem, 5vw, 4rem);
+}
+
+.rules {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.8rem;
+}
+
+.rules article,
+.terms {
+  padding: 1rem 1.1rem;
+  border-radius: 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.rules h2,
+.terms h2 {
+  margin: 0 0 0.4rem;
+  font-size: 1.2rem;
+}
+
+.rules p,
+.terms p {
+  margin: 0;
+  color: var(--muted);
+  white-space: pre-wrap;
+  line-height: 1.55;
+}

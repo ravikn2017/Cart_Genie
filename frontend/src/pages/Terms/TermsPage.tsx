@@ -1,0 +1,41 @@
+import { Link } from 'react-router-dom';
+import styles from './terms.module.css';
+
+export default function TermsPage() {
+  return (
+    <div className={styles.page}>
+      <header>
+        <p className={styles.kicker}>CartGenie</p>
+        <h1>Terms and conditions</h1>
+      </header>
+      <section className={styles.card}>
+        <h2>Using the shop</h2>
+        <p>
+          CartGenie is a practice shop. The catalog, cart, and orders open after you sign in.
+          Adding an item to the cart does not reserve stock. Stock is checked when you pay.
+        </p>
+      </section>
+      <section className={styles.card}>
+        <h2>Wallet</h2>
+        <p>
+          Payment moves your shop balance to CartGenie. New customer accounts start with $500.
+          This balance is for the shop only. No card network is connected.
+        </p>
+      </section>
+      <section className={styles.card}>
+        <h2>Returns</h2>
+        <p>
+          Refunds follow the <Link to="/returns">return policy</Link>. A store manager or admin
+          files a refund. Customers can read the policy and contact support.
+        </p>
+      </section>
+      <section className={styles.card}>
+        <h2>Support</h2>
+        <p>
+          Questions about an order or these terms can go to{' '}
+          <a href="mailto:support@cartgenie.local">support@cartgenie.local</a>.
+        </p>
+      </section>
+    </div>
+  );
+}

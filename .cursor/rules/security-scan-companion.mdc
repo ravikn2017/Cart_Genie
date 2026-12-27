@@ -1,0 +1,14 @@
+---
+description: How to invoke the CartGenie Security Scan Companion for deep six-area security scans
+alwaysApply: true
+---
+
+# Security Scan Companion
+
+For a focused deep security pass (JWT, token storage, secrets, money paths, idempotency, CORS), use the project skill:
+
+**`.cursor/skills/security-scan-companion/SKILL.md`**
+
+Trigger phrases: "security scan", "security scan companion", "JWT security review", "token storage scan", "secrets scan", "money path security", "idempotency review", "CORS scan", "deep security pass".
+
+Default mode is diff/branch; say "full scan" / "whole repo" for repo-wide. The skill loads `security-checklist.md` and `phase-security-notes.md`. Stay read-only unless the user asks for fixes. Do not dump the full checklist into every reply — only when running a scan. Do not auto-invoke Code Review Companion or Cursor Security Review unless the user asks.

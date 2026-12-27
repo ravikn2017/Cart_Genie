@@ -1,0 +1,65 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.kicker {
+  margin: 0;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--copper);
+  font-size: 0.78rem;
+}
+
+.page h1 {
+  margin: 0.2rem 0;
+  font-size: clamp(2.4rem, 5vw, 4rem);
+}
+
+.lead,
+.card p {
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.form,
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.form {
+  max-width: 640px;
+  padding: 1rem;
+  border-radius: 24px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.card {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 1rem 1.1rem;
+  border-radius: 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.card h2 {
+  margin: 0 0 0.3rem;
+  font-size: 1.25rem;
+}
+
+.card p {
+  margin: 0.15rem 0;
+}
+
+.actions {
+  display: flex;
+  gap: 0.4rem;
+}

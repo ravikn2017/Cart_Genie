@@ -1,0 +1,88 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+}
+
+.hero {
+  display: grid;
+  grid-template-columns: 1.1fr 0.9fr;
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.image {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 28px;
+  background: #1f4a38;
+}
+
+.kicker {
+  margin: 0;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--copper);
+  font-size: 0.78rem;
+}
+
+.hero h1 {
+  margin: 0.3rem 0;
+  font-size: clamp(2.6rem, 5vw, 4.4rem);
+}
+
+.price {
+  font-size: 1.6rem;
+  margin: 0;
+}
+
+.copy,
+.stock,
+.muted {
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.buy,
+.form,
+.reviewActions {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.form {
+  align-items: stretch;
+  flex-direction: column;
+  max-width: 520px;
+}
+
+.reviews h2 {
+  font-size: 2rem;
+  margin-bottom: 0.6rem;
+}
+
+.list {
+  display: grid;
+  gap: 0.8rem;
+  margin-top: 1rem;
+}
+
+.review {
+  padding: 1rem;
+  border-radius: 18px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.review p {
+  margin: 0.35rem 0;
+}
+
+@media (max-width: 800px) {
+  .hero {
+    grid-template-columns: 1fr;
+  }
+}

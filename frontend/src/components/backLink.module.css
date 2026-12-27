@@ -1,0 +1,14 @@
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  width: fit-content;
+  margin-bottom: 0.9rem;
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.back:hover {
+  color: var(--copper);
+}

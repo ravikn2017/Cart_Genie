@@ -1,0 +1,219 @@
+package com.cartgenie.service;
+
+import com.cartgenie.config.AdminProperties;
+import com.cartgenie.config.ManagerProperties;
+import com.cartgenie.config.ShopDefaults;
+import com.cartgenie.dto.AuthResponse;
+import com.cartgenie.dto.LoginRequest;
+import com.cartgenie.dto.RefreshTokenRequest;
+import com.cartgenie.dto.RegisterRequest;
+import com.cartgenie.dto.UserResponse;
+import com.cartgenie.entity.Account;
+import com.cartgenie.entity.AccountKind;
+import com.cartgenie.entity.LedgerReason;
+import com.cartgenie.entity.RefreshToken;
+import com.cartgenie.entity.Role;
+import com.cartgenie.entity.User;
+import com.cartgenie.exception.EmailAlreadyExistsException;
+import com.cartgenie.exception.ForbiddenException;
+import com.cartgenie.exception.InvalidRefreshTokenException;
+import com.cartgenie.repository.AccountRepository;
+import com.cartgenie.repository.RefreshTokenRepository;
+import com.cartgenie.repository.UserRepository;
+import com.cartgenie.security.CartGenieUserDetails;
+import com.cartgenie.security.CurrentUser;
+import com.cartgenie.security.JwtService;
+import java.time.Instant;
+import java.util.Locale;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class AuthService {
+
+    private final UserRepository userRepository;
+    private final AccountRepository accountRepository;
+    private final RefreshTokenRepository refreshTokenRepository;
+    private final PasswordEncoder passwordEncoder;
+    private final JwtService jwtService;
+    private final LedgerService ledgerService;
+    private final AuditService auditService;
+    private final CurrentUser currentUser;
+    private final AdminProperties adminProperties;
+    private final ManagerProperties managerProperties;
+
+    public AuthService(
+            UserRepository userRepository,
+            AccountRepository accountRepository,
+            RefreshTokenRepository refreshTokenRepository,
+            PasswordEncoder passwordEncoder,
+            JwtService jwtService,
+            LedgerService ledgerService,
+            AuditService auditService,
+            CurrentUser currentUser,
+            AdminProperties adminProperties,
+            ManagerProperties managerProperties
+    ) {
+        this.userRepository = userRepository;
+        this.accountRepository = accountRepository;
+        this.refreshTokenRepository = refreshTokenRepository;
+        this.passwordEncoder = passwordEncoder;
+        this.jwtService = jwtService;
+        this.ledgerService = ledgerService;
+        this.auditService = auditService;
+        this.currentUser = currentUser;
+        this.adminProperties = adminProperties;
+        this.managerProperties = managerProperties;
+    }
+
+    @Transactional
+    public AuthResponse register(RegisterRequest request) {
+        User user = createFundedUser(
+                normalizeEmail(request.email()),
+                request.password(),
+                request.name().trim(),
+                Role.CUSTOMER
+        );
+        return issueTokens(user);
+    }
+
+    @Transactional
+    public AuthResponse login(LoginRequest request) {
+        String email = normalizeEmail(request.email());
+        User user = userRepository.findByEmailIgnoreCase(email)
+                .orElseThrow(() -> new BadCredentialsException("Invalid email or password"));
+        if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
+            throw new BadCredentialsException("Invalid email or password");
+        }
+        return issueTokens(user);
+    }
+
+    @Transactional(noRollbackFor = InvalidRefreshTokenException.class)
+    public AuthResponse refresh(RefreshTokenRequest request) {
+        RefreshToken stored = refreshTokenRepository.findByTokenHashForUpdate(jwtService.hashToken(request.refreshToken()))
+                .orElseThrow(InvalidRefreshTokenException::new);
+
+        if (stored.getExpiresAt().isBefore(Instant.now())) {
+            refreshTokenRepository.delete(stored);
+            throw new InvalidRefreshTokenException();
+        }
+
+        User user = stored.getUser();
+        refreshTokenRepository.delete(stored);
+        refreshTokenRepository.flush();
+        return issueTokens(user);
+    }
+
+    public UserResponse me() {
+        CartGenieUserDetails details = currentUser.requireDetails();
+        return new UserResponse(details.getId(), details.getUsername(), details.getName(), details.getRole());
+    }
+
+    @Transactional
+    public void logout(RefreshTokenRequest request) {
+        User actor = currentUser.requireUser();
+        RefreshToken stored = refreshTokenRepository.findByTokenHashForUpdate(jwtService.hashToken(request.refreshToken()))
+                .orElse(null);
+        if (stored == null) {
+            return;
+        }
+        if (!stored.getUser().getId().equals(actor.getId())) {
+            throw new ForbiddenException("Refresh token does not belong to the current user");
+        }
+        refreshTokenRepository.delete(stored);
+    }
+
+    @Transactional
+    public void ensureLocalAdmin() {
+        ensureSeededUser(
+                adminProperties.email(),
+                adminProperties.password(),
+                adminProperties.name(),
+                Role.ADMIN,
+                "CartGenie Admin",
+                "app.admin.email and app.admin.password are required"
+        );
+    }
+
+    @Transactional
+    public void ensureLocalManager() {
+        ensureSeededUser(
+                managerProperties.email(),
+                managerProperties.password(),
+                managerProperties.name(),
+                Role.STORE_MANAGER,
+                "CartGenie Manager",
+                "app.manager.email and app.manager.password are required"
+        );
+    }
+
+    private void ensureSeededUser(
+            String emailValue,
+            String password,
+            String nameValue,
+            Role role,
+            String defaultName,
+            String missingMessage
+    ) {
+        String email = normalizeEmail(emailValue == null ? "" : emailValue);
+        if (email.isBlank() || password == null || password.isBlank()) {
+            throw new IllegalStateException(missingMessage);
+        }
+        if (userRepository.existsByEmailIgnoreCase(email)) {
+            return;
+        }
+        String name = nameValue == null || nameValue.isBlank() ? defaultName : nameValue.trim();
+        createFundedUser(email, password, name, role);
+    }
+
+    private User createFundedUser(String email, String rawPassword, String name, Role role) {
+        if (userRepository.existsByEmailIgnoreCase(email)) {
+            throw new EmailAlreadyExistsException();
+        }
+
+        User user = new User();
+        user.setEmail(email);
+        user.setPasswordHash(passwordEncoder.encode(rawPassword));
+        user.setName(name);
+        user.setRole(role);
+        user = userRepository.save(user);
+
+        Account account = new Account();
+        account.setKind(AccountKind.CUSTOMER);
+        account.setName(name);
+        account.setUser(user);
+        account.setBalanceCents(0);
+        account = accountRepository.save(account);
+
+        Account openingFloat = accountRepository.findByCode(ShopDefaults.OPENING_FLOAT)
+                .orElseThrow(() -> new IllegalStateException("Platform account OPENING_FLOAT is not seeded"));
+        ledgerService.transfer(
+                openingFloat.getId(),
+                account.getId(),
+                ShopDefaults.SIGNUP_CREDIT_CENTS,
+                LedgerReason.SEED,
+                null
+        );
+        auditService.record(user, role, AuditService.REGISTER, "USER", user.getId(), "role=" + role.name());
+        return user;
+    }
+
+    private AuthResponse issueTokens(User user) {
+        String accessToken = jwtService.generateAccessToken(user.getId(), user.getEmail(), user.getRole());
+        String refreshToken = jwtService.generateRefreshToken();
+
+        RefreshToken tokenEntity = new RefreshToken();
+        tokenEntity.setUser(user);
+        tokenEntity.setTokenHash(jwtService.hashToken(refreshToken));
+        tokenEntity.setExpiresAt(jwtService.refreshTokenExpiresAt());
+        refreshTokenRepository.save(tokenEntity);
+
+        return new AuthResponse(accessToken, refreshToken, UserResponse.from(user));
+    }
+
+    private String normalizeEmail(String email) {
+        return email.trim().toLowerCase(Locale.ROOT);
+    }
+}
