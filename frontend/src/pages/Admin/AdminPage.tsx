@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import InfoOutlined from '@mui/icons-material/InfoOutlined';
 import {
   Alert,
@@ -24,6 +24,9 @@ import { formatCents, formatWhen, roleLabel } from '@/utils/money';
 import styles from './admin.module.css';
 
 const ROLES: Role[] = ['CUSTOMER', 'STORE_MANAGER', 'ADMIN'];
+const TURN_PAGE_SIZE = 10;
+
+type TurnRange = '24h' | '48h' | 'date';
 
 const POLICY_HELP = {
   autoRefundLimit:
@@ -89,6 +92,9 @@ export default function AdminPage() {
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [turns, setTurns] = useState<AgentTurnSummary[]>([]);
   const [openedTurn, setOpenedTurn] = useState<AgentTurn | null>(null);
+  const [turnRange, setTurnRange] = useState<TurnRange>('24h');
+  const [turnDate, setTurnDate] = useState(() => todayDateValue());
+  const [turnPage, setTurnPage] = useState(1);
   const [policy, setPolicy] = useState<RefundPolicy | null>(null);
   const [limit, setLimit] = useState('');
   const [windowDays, setWindowDays] = useState('');
@@ -99,6 +105,22 @@ export default function AdminPage() {
   const [terms, setTerms] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const peopleById = useMemo(() => {
+    const next = new Map<string, User>();
+    users.forEach((person) => next.set(person.id, person));
+    return next;
+  }, [users]);
+  const filteredTurns = useMemo(
+    () => filterTurns(turns, turnRange, turnDate),
+    [turns, turnRange, turnDate],
+  );
+  const turnPageCount = Math.max(1, Math.ceil(filteredTurns.length / TURN_PAGE_SIZE));
+  const currentTurnPage = Math.min(turnPage, turnPageCount);
+  const pagedTurns = useMemo(() => {
+    const start = (currentTurnPage - 1) * TURN_PAGE_SIZE;
+    return filteredTurns.slice(start, start + TURN_PAGE_SIZE);
+  }, [filteredTurns, currentTurnPage]);
+  const visits = useMemo(() => groupTurnsByVisit(pagedTurns), [pagedTurns]);
 
   const showPolicy = (nextPolicy: RefundPolicy) => {
     setPolicy(nextPolicy);
@@ -137,6 +159,16 @@ export default function AdminPage() {
   useEffect(() => {
     load().catch((err: unknown) => setError(getErrorMessage(err)));
   }, []);
+
+  useEffect(() => {
+    setTurnPage(1);
+  }, [turnRange, turnDate]);
+
+  useEffect(() => {
+    if (openedTurn && !filteredTurns.some((turn) => turn.turnId === openedTurn.turnId)) {
+      setOpenedTurn(null);
+    }
+  }, [filteredTurns, openedTurn]);
 
   const onRole = async (person: User, role: Role) => {
     if (person.role === role) {
@@ -267,25 +299,103 @@ export default function AdminPage() {
         </div>
       ) : null}
       {tab === 3 ? (
+        <div className={styles.turnsPane}>
+          <div className={styles.turnFilters}>
+            <Button
+              className={styles.turnRangeButton}
+              size="small"
+              variant={turnRange === '24h' ? 'contained' : 'outlined'}
+              onClick={() => setTurnRange('24h')}
+            >
+              Last 24 hours
+            </Button>
+            <Button
+              className={styles.turnRangeButton}
+              size="small"
+              variant={turnRange === '48h' ? 'contained' : 'outlined'}
+              onClick={() => setTurnRange('48h')}
+            >
+              Last 48 hours
+            </Button>
+            <TextField
+              className={styles.turnDate}
+              size="small"
+              type="date"
+              value={turnDate}
+              onChange={(event) => {
+                setTurnDate(event.target.value);
+                setTurnRange('date');
+              }}
+              inputProps={{ 'aria-label': 'Past date' }}
+            />
+            <p>{filteredTurns.length} {filteredTurns.length === 1 ? 'turn' : 'turns'}</p>
+          </div>
         <div className={styles.turns}>
           <div className={styles.list}>
             {turns.length === 0 ? <p>No saved turns yet.</p> : null}
-            {turns.map((turn) => (
-              <button
-                key={turn.turnId}
-                type="button"
-                className={`${styles.row} ${styles.turnRow}`}
-                onClick={() => void openTurn(turn.turnId)}
-              >
-                <div>
-                  <h2>{formatWhen(turn.turnTime)}</h2>
-                  <p>Customer {turn.customerId}</p>
-                  <p>Turn {turn.turnId}</p>
-                </div>
-              </button>
+            {turns.length > 0 && filteredTurns.length === 0 ? <p>No turns in this time range.</p> : null}
+            {visits.map((visit) => (
+              <section key={visit.sessionId} className={styles.visit}>
+                <h2>
+                  Visit, {formatVisitTime(visit.startedAt)}
+                  {visit.turns.length > 1 ? ` · ${visit.turns.length} messages in this visit` : ''}
+                </h2>
+                {visit.turns.map((turn) => {
+                  const selected = openedTurn?.turnId === turn.turnId;
+                  return (
+                    <div key={turn.turnId} className={styles.turnBlock}>
+                      <button
+                        type="button"
+                        className={`${styles.row} ${styles.turnRow}${selected ? ` ${styles.turnRowOpen}` : ''}`}
+                        aria-expanded={selected}
+                        onClick={() => void openTurn(turn.turnId)}
+                      >
+                        <div>
+                          <h2>{formatWhen(turn.turnTime)}</h2>
+                          <p>{customerLabel(peopleById.get(turn.customerId), turn.customerId)}</p>
+                          {turn.customerMessage ? <p>Asked: {turn.customerMessage}</p> : null}
+                        </div>
+                      </button>
+                      {selected && openedTurn ? (
+                        <div className={styles.turnDetailInline}>
+                          <TurnRecord
+                            turn={openedTurn}
+                            person={peopleById.get(openedTurn.customerId)}
+                          />
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </section>
             ))}
+            {turnPageCount > 1 ? (
+              <div className={styles.pager}>
+                <Button size="small" disabled={currentTurnPage <= 1} onClick={() => setTurnPage(currentTurnPage - 1)}>
+                  Previous
+                </Button>
+                <span>Page {currentTurnPage} of {turnPageCount}</span>
+                <Button
+                  size="small"
+                  disabled={currentTurnPage >= turnPageCount}
+                  onClick={() => setTurnPage(currentTurnPage + 1)}
+                >
+                  Next
+                </Button>
+              </div>
+            ) : null}
           </div>
-          {openedTurn ? <TurnRecord turn={openedTurn} /> : null}
+          <aside className={styles.turnDetailSide}>
+            {openedTurn ? (
+              <TurnRecord
+                turn={openedTurn}
+                person={peopleById.get(openedTurn.customerId)}
+              />
+            ) : (
+              <p className={styles.turnHint}>Select a turn to see the details.</p>
+            )}
+          </aside>
+        </div>
         </div>
       ) : null}
       {tab === 4 ? (
@@ -296,47 +406,53 @@ export default function AdminPage() {
               ? ` Current limit ${policy.autoRefundLimitPercent}% of item value, window ${policy.refundWindowDays} days, partial refunds ${policy.allowPartialRefund ? 'allowed' : 'off'}, max partial ${policy.maxPartialPercent}%, refund follow-ups ${policy.refundFollowUpLimit}, order follow-ups ${policy.orderFollowUpLimit}.`
               : ''}
           </p>
-          <PolicyField label="Auto-refund limit" help={POLICY_HELP.autoRefundLimit}>
-            <TextField label="Auto-refund limit (% of item value)" value={limit} onChange={(event) => setLimit(event.target.value)} />
-          </PolicyField>
-          <PolicyField label="Refund window" help={POLICY_HELP.refundWindow}>
-            <TextField label="Refund window (days)" value={windowDays} onChange={(event) => setWindowDays(event.target.value)} />
-          </PolicyField>
-          <PolicyField label="Allow partial refunds" help={POLICY_HELP.allowPartial}>
-            <FormControlLabel
-              control={<Switch checked={allowPartial} onChange={(event) => setAllowPartial(event.target.checked)} />}
-              label="Allow partial refunds"
-            />
-          </PolicyField>
-          <PolicyField label="Max partial percent" help={POLICY_HELP.maxPartial}>
-            <TextField
-              label="Max partial percent"
-              value={maxPercent}
-              disabled={!allowPartial}
-              onChange={(event) => setMaxPercent(event.target.value)}
-            />
-          </PolicyField>
-          <PolicyField label="Refund follow-up limit" help={POLICY_HELP.refundFollowUps}>
-            <TextField
-              label="Refund follow-up limit"
-              value={refundFollowUps}
-              onChange={(event) => setRefundFollowUps(event.target.value)}
-            />
-          </PolicyField>
-          <PolicyField label="Order follow-up limit" help={POLICY_HELP.orderFollowUps}>
-            <TextField
-              label="Order follow-up limit"
-              value={orderFollowUps}
-              onChange={(event) => setOrderFollowUps(event.target.value)}
-            />
-          </PolicyField>
+          <div className={styles.policyGrid}>
+            <PolicyField label="Auto-refund limit" help={POLICY_HELP.autoRefundLimit}>
+              <TextField size="small" label="Auto-refund limit (% of item value)" value={limit} onChange={(event) => setLimit(event.target.value)} />
+            </PolicyField>
+            <PolicyField label="Refund window" help={POLICY_HELP.refundWindow}>
+              <TextField size="small" label="Refund window (days)" value={windowDays} onChange={(event) => setWindowDays(event.target.value)} />
+            </PolicyField>
+            <PolicyField label="Allow partial refunds" help={POLICY_HELP.allowPartial}>
+              <FormControlLabel
+                control={<Switch checked={allowPartial} onChange={(event) => setAllowPartial(event.target.checked)} />}
+                label="Allow partial refunds"
+              />
+            </PolicyField>
+            <PolicyField label="Max partial percent" help={POLICY_HELP.maxPartial}>
+              <TextField
+                size="small"
+                label="Max partial percent"
+                value={maxPercent}
+                disabled={!allowPartial}
+                onChange={(event) => setMaxPercent(event.target.value)}
+              />
+            </PolicyField>
+            <PolicyField label="Refund follow-up limit" help={POLICY_HELP.refundFollowUps}>
+              <TextField
+                size="small"
+                label="Refund follow-up limit"
+                value={refundFollowUps}
+                onChange={(event) => setRefundFollowUps(event.target.value)}
+              />
+            </PolicyField>
+            <PolicyField label="Order follow-up limit" help={POLICY_HELP.orderFollowUps}>
+              <TextField
+                size="small"
+                label="Order follow-up limit"
+                value={orderFollowUps}
+                onChange={(event) => setOrderFollowUps(event.target.value)}
+              />
+            </PolicyField>
+          </div>
           <PolicyField label="Customer refund and return terms" help={POLICY_HELP.customerTerms}>
             <TextField
+              size="small"
               label="Customer refund and return terms"
               value={terms}
               onChange={(event) => setTerms(event.target.value)}
               multiline
-              minRows={6}
+              minRows={4}
             />
           </PolicyField>
           <Button variant="contained" onClick={() => void savePolicy()}>Save rules</Button>
@@ -346,26 +462,42 @@ export default function AdminPage() {
   );
 }
 
-function TurnRecord({ turn }: { turn: AgentTurn }) {
+function TurnRecord({ turn, person }: { turn: AgentTurn; person: User | undefined }) {
   const parsed = parseRecord(turn.record);
+  const asked = parsed ? customerAsked(parsed) : '';
+  const reply = parsed && typeof parsed.reply === 'string' ? parsed.reply : '';
+  const route = parsed ? routeLabel(parsed) : '';
+  const shopReads = parsed ? shopReadsLabel(parsed) : '';
+  const handoffReason = parsed && typeof parsed.handoff_reason === 'string' ? parsed.handoff_reason : '';
+  const refund = parsed?.refund;
+  const blockedBy = parsed?.blocked_by;
+  const findings = parsed?.findings;
 
   return (
     <section className={styles.record}>
       <h2>Opened turn</h2>
-      <p>Customer {turn.customerId}</p>
-      <p>Turn {turn.turnId}</p>
+      <p>{customerLabel(person, turn.customerId)}</p>
+      <p>{formatWhen(turn.turnTime)}</p>
       {parsed ? (
         <>
-          <RecordBlock title="Context" value={parsed.context} />
-          <RecordBlock title="Tool calls" value={parsed.tool_calls} />
-          <RecordBlock title="Refund" value={parsed.refund} />
-          <RecordBlock title="Blocked by" value={parsed.blocked_by} />
-          <RecordBlock title="Findings" value={parsed.findings} />
-          <RecordBlock title="Reply" value={parsed.reply} />
+          <RecordBlock title="Customer asked" value={asked || 'None'} />
+          <RecordBlock title="Reply" value={reply || 'None'} />
+          <RecordBlock title="Route" value={route || 'reply'} />
+          {handoffReason ? <RecordBlock title="Handoff reason" value={handoffReason} /> : null}
+          <RecordBlock title="Shop reads" value={shopReads || 'ok'} />
+          <RecordBlock title="Refund" value={refundSummary(refund)} />
+          {hasItems(blockedBy) ? <RecordBlock title="Blocked by" value={blockedBy} /> : null}
+          {hasItems(findings) ? <RecordBlock title="Findings" value={findings} /> : null}
         </>
       ) : (
         <pre>{turn.record}</pre>
       )}
+      <details className={styles.techIds}>
+        <summary>Technical ids</summary>
+        <CopyId label="Customer" value={turn.customerId} />
+        <CopyId label="Turn" value={turn.turnId} />
+        <CopyId label="Visit" value={turn.sessionId} />
+      </details>
     </section>
   );
 }
@@ -376,6 +508,26 @@ function RecordBlock({ title, value }: { title: string; value: unknown }) {
       <h3>{title}</h3>
       <pre>{formatRecordValue(value)}</pre>
     </div>
+  );
+}
+
+function CopyId({ label, value }: { label: string; value: string }) {
+  const [copied, setCopied] = useState(false);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  return (
+    <p className={styles.copyId}>
+      <span>{label} {value}</span>
+      <Button size="small" onClick={() => void copy()}>{copied ? 'Copied' : 'Copy'}</Button>
+    </p>
   );
 }
 
@@ -399,4 +551,141 @@ function formatRecordValue(value: unknown): string {
     return value;
   }
   return JSON.stringify(value, null, 2);
+}
+
+function customerLabel(person: User | undefined, customerId: string): string {
+  if (person) {
+    return `${person.name} · ${person.email}`;
+  }
+  return `Unknown customer · …${customerId.slice(-12)}`;
+}
+
+function formatVisitTime(value: string): string {
+  return new Intl.DateTimeFormat(undefined, { timeStyle: 'short' }).format(new Date(value));
+}
+
+function todayDateValue(): string {
+  return localDateKey(new Date().toISOString());
+}
+
+function localDateKey(value: string): string {
+  const date = new Date(value);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function filterTurns(turns: AgentTurnSummary[], range: TurnRange, date: string): AgentTurnSummary[] {
+  if (range === 'date') {
+    return turns.filter((turn) => localDateKey(turn.turnTime) === date);
+  }
+  const hours = range === '48h' ? 48 : 24;
+  const cutoff = Date.now() - hours * 60 * 60 * 1000;
+  return turns.filter((turn) => new Date(turn.turnTime).getTime() >= cutoff);
+}
+
+function groupTurnsByVisit(turns: AgentTurnSummary[]): { sessionId: string; startedAt: string; turns: AgentTurnSummary[] }[] {
+  const groups = new Map<string, AgentTurnSummary[]>();
+  turns.forEach((turn) => {
+    const current = groups.get(turn.sessionId) ?? [];
+    current.push(turn);
+    groups.set(turn.sessionId, current);
+  });
+  return [...groups.entries()].map(([sessionId, visitTurns]) => {
+    const ordered = [...visitTurns].sort((left, right) => left.turnTime.localeCompare(right.turnTime));
+    return {
+      sessionId,
+      startedAt: ordered[0]?.turnTime ?? visitTurns[0].turnTime,
+      turns: [...visitTurns],
+    };
+  });
+}
+
+function customerAsked(parsed: Record<string, unknown>): string {
+  if (typeof parsed.customer_message === 'string' && parsed.customer_message.trim()) {
+    return parsed.customer_message;
+  }
+  if (typeof parsed.context !== 'string') {
+    return '';
+  }
+  let last = '';
+  parsed.context.split('\n').forEach((line) => {
+    if (line.startsWith('human: ')) {
+      last = line.slice('human: '.length);
+    }
+  });
+  return last;
+}
+
+function routeLabel(parsed: Record<string, unknown>): string {
+  if (typeof parsed.route === 'string' && parsed.route) {
+    return parsed.route;
+  }
+  if (Array.isArray(parsed.tool_calls) && parsed.tool_calls.some((call) => isNamedCall(call, 'file_refund_request'))) {
+    return 'file_refund';
+  }
+  if (typeof parsed.reply === 'string' && parsed.reply.includes('mention session')) {
+    return 'handoff';
+  }
+  return 'reply';
+}
+
+function shopReadsLabel(parsed: Record<string, unknown>): string {
+  if (parsed.shop_reads === 'ok') {
+    return 'ok';
+  }
+  if (parsed.shop_reads && typeof parsed.shop_reads === 'object' && !Array.isArray(parsed.shop_reads)) {
+    const failed = parsed.shop_reads as { name?: string; status?: number | null };
+    if (failed.name) {
+      return failed.status == null ? `${failed.name} failed` : `${failed.name} failed (${failed.status})`;
+    }
+    return 'failed';
+  }
+  if (Array.isArray(parsed.tool_calls)) {
+    const failed = parsed.tool_calls.find((call) => isFailedShopCall(call));
+    if (failed && typeof failed === 'object' && failed && 'name' in failed) {
+      const status = 'status' in failed ? failed.status : null;
+      return status == null ? `${String(failed.name)} failed` : `${String(failed.name)} failed (${String(status)})`;
+    }
+    return 'ok';
+  }
+  return 'ok';
+}
+
+function refundSummary(refund: unknown): string {
+  if (refund == null || refund === '') {
+    return 'none';
+  }
+  if (typeof refund !== 'object' || Array.isArray(refund)) {
+    return formatRecordValue(refund);
+  }
+  const value = refund as Record<string, unknown>;
+  const parts = [
+    value.status ? `status ${String(value.status)}` : '',
+    value.amount_cents != null ? `amount ${String(value.amount_cents)} cents` : '',
+    value.amountCents != null ? `amount ${String(value.amountCents)} cents` : '',
+    value.refund_id ? `refund ${String(value.refund_id)}` : '',
+    value.id ? `refund ${String(value.id)}` : '',
+    value.order_id ? `order ${String(value.order_id)}` : '',
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(' · ') : formatRecordValue(refund);
+}
+
+function hasItems(value: unknown): boolean {
+  return Array.isArray(value) && value.length > 0;
+}
+
+function isNamedCall(call: unknown, name: string): boolean {
+  return Boolean(call && typeof call === 'object' && 'name' in call && call.name === name);
+}
+
+function isFailedShopCall(call: unknown): boolean {
+  if (!call || typeof call !== 'object' || !('name' in call)) {
+    return false;
+  }
+  if (call.name === 'file_refund_request') {
+    return false;
+  }
+  return !('status' in call) || call.status !== 200;
 }

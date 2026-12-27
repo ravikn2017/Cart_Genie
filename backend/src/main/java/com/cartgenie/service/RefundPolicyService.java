@@ -137,6 +137,11 @@ public class RefundPolicyService {
      * A full order refund uses the order total as the item value. Zero percent never auto-approves.
      */
     @Transactional(readOnly = true)
+    public int currentAutoRefundLimitPercent() {
+        return load().getAutoRefundLimitPercent();
+    }
+
+    @Transactional(readOnly = true)
     public boolean withinAutoRefundLimit(long itemValueCents, long amountCents) {
         if (itemValueCents <= 0 || amountCents <= 0) {
             return false;

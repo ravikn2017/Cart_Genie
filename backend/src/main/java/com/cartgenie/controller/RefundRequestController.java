@@ -30,8 +30,8 @@ public class RefundRequestController {
     }
 
     @PostMapping("/orders/{id}/refund-requests")
-    @PreAuthorize("hasAnyRole('STORE_MANAGER', 'ADMIN')")
-    @Operation(summary = "File a refund. Staff requests are approved and the money moves in this call. A reason of at least 20 characters is required")
+    @PreAuthorize("hasAnyRole('STORE_MANAGER', 'ADMIN', 'AGENT')")
+    @Operation(summary = "File a refund. Staff requests are approved and the money moves in this call. Agent requests follow the auto-refund limit. A reason of at least 20 characters is required")
     public ResponseEntity<RefundRequestResponse> file(
             @PathVariable UUID id,
             @Valid @RequestBody CreateRefundRequest request

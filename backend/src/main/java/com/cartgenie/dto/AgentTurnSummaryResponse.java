@@ -9,16 +9,18 @@ public record AgentTurnSummaryResponse(
         UUID customerId,
         String sessionId,
         Instant turnTime,
-        Instant createdAt
+        Instant createdAt,
+        String customerMessage
 ) {
 
-    public static AgentTurnSummaryResponse from(AgentTurn turn) {
+    public static AgentTurnSummaryResponse from(AgentTurn turn, String customerMessage) {
         return new AgentTurnSummaryResponse(
                 turn.getTurnId(),
                 turn.getCustomerId(),
                 turn.getSessionId(),
                 turn.getTurnTime(),
-                turn.getCreatedAt()
+                turn.getCreatedAt(),
+                customerMessage
         );
     }
 }

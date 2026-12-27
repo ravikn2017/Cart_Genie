@@ -8,6 +8,14 @@ MIN_REASON_LENGTH = 20
 DEFAULT_FOLLOW_UP_LIMIT = 5
 REFUND_WORDS = re.compile(r"\b(refund|refunds|return|returns|money back)\b", re.IGNORECASE)
 POLICY_WORDS = re.compile(r"\b(return policy|refund policy|refund terms|return terms)\b", re.IGNORECASE)
+WHOLE_ORDER_WORDS = re.compile(
+    r"\b(whole order|entire order|all items|everything on (that|the) order|return (the )?whole)\b",
+    re.IGNORECASE,
+)
+ONE_UNIT_WORDS = re.compile(
+    r"\b(one unit|one of (them|the)|only one|a single unit|1 unit)\b",
+    re.IGNORECASE,
+)
 CONFIRM_PHRASES = (
     "yes",
     "yes please",
@@ -35,6 +43,14 @@ MISSING_FACT_LABELS = {
     "amount": "the partial refund amount",
     "confirm": "a yes to file the restated refund",
 }
+UNSUPPORTED_ITEM_RETURN = (
+    "I cannot return one item from that order. You can return the whole order, "
+    "keep the item and get part of its price back, or talk to a person."
+)
+UNSUPPORTED_SEVERAL_PARTIALS = (
+    "Only one item on an order can get money back. A person needs to handle a refund "
+    "for several items."
+)
 
 
 def empty_proposal() -> dict[str, Any]:
@@ -43,6 +59,7 @@ def empty_proposal() -> dict[str, Any]:
         "order_item_id": "",
         "amount_cents": None,
         "reason": "",
+        "whole_order": False,
     }
 
 
@@ -62,13 +79,17 @@ def normalize_proposal(raw: Any) -> dict[str, Any] | None:
             amount = int(amount)
         except (TypeError, ValueError):
             amount = None
-    if not order_id and not item_id and amount is None and not reason:
+    whole_order = bool(raw.get("whole_order"))
+    if amount is not None:
+        whole_order = False
+    if not order_id and not item_id and amount is None and not reason and not whole_order:
         return None
     return {
         "order_id": order_id,
         "order_item_id": item_id,
         "amount_cents": amount,
         "reason": reason,
+        "whole_order": whole_order,
     }
 
 
@@ -79,6 +100,7 @@ def proposals_match(left: dict[str, Any] | None, right: dict[str, Any] | None) -
         str(left.get("order_id") or "") == str(right.get("order_id") or "")
         and str(left.get("order_item_id") or "") == str(right.get("order_item_id") or "")
         and left.get("amount_cents") == right.get("amount_cents")
+        and bool(left.get("whole_order")) == bool(right.get("whole_order"))
     )
 
 
@@ -110,6 +132,61 @@ def is_refund_conversation(state: AgentState, proposal: dict[str, Any] | None = 
     return bool(REFUND_WORDS.search(current))
 
 
+def customer_said_whole_order(state: AgentState) -> bool:
+    for message in list(state.get("messages") or []):
+        if getattr(message, "type", "") != "human":
+            continue
+        if WHOLE_ORDER_WORDS.search(str(getattr(message, "content", "") or "")):
+            return True
+    return False
+
+
+def mark_whole_order_from_message(proposal: dict[str, Any] | None, text: str) -> dict[str, Any] | None:
+    draft = normalize_proposal(proposal)
+    if draft is None:
+        return None
+    if draft.get("amount_cents") is not None:
+        draft["whole_order"] = False
+        return draft
+    if WHOLE_ORDER_WORDS.search(text or ""):
+        draft["whole_order"] = True
+        draft["order_item_id"] = ""
+        return draft
+    draft["whole_order"] = False
+    return draft
+
+
+def correct_whole_order_flag(state: AgentState) -> dict[str, Any] | None:
+    proposal = normalize_proposal(state.get("refund_proposal"))
+    if proposal is None:
+        return None
+    if proposal.get("amount_cents") is not None:
+        proposal["whole_order"] = False
+    elif customer_said_whole_order(state):
+        proposal["whole_order"] = True
+        proposal["order_item_id"] = ""
+    else:
+        proposal["whole_order"] = False
+        if not proposal.get("order_item_id"):
+            order = find_order(state.get("orders") or [], str(proposal.get("order_id") or ""))
+            if order is not None:
+                text = " ".join(
+                    str(getattr(message, "content", "") or "")
+                    for message in list(state.get("messages") or [])
+                    if getattr(message, "type", "") == "human"
+                )
+                named = named_order_lines(order, text)
+                if len(named) == 1:
+                    proposal["order_item_id"] = str(named[0].get("id") or "")
+    state["refund_proposal"] = proposal
+    pending = normalize_proposal(state.get("pending_refund"))
+    if pending is not None:
+        pending["whole_order"] = proposal["whole_order"]
+        pending["order_item_id"] = proposal["order_item_id"]
+        state["pending_refund"] = pending
+    return proposal
+
+
 def merge_proposal(
     previous: dict[str, Any] | None,
     incoming: dict[str, Any] | None,
@@ -123,11 +200,18 @@ def merge_proposal(
     amount = right.get("amount_cents")
     if amount is None:
         amount = left.get("amount_cents")
+    whole_order = bool(right.get("whole_order") or left.get("whole_order"))
+    if amount is not None:
+        whole_order = False
+    item_id = right.get("order_item_id") or left.get("order_item_id") or ""
+    if whole_order:
+        item_id = ""
     return {
         "order_id": right.get("order_id") or left.get("order_id") or "",
-        "order_item_id": right.get("order_item_id") or left.get("order_item_id") or "",
+        "order_item_id": item_id,
         "amount_cents": amount,
         "reason": right.get("reason") or left.get("reason") or "",
+        "whole_order": whole_order,
     }
 
 
@@ -145,7 +229,7 @@ def missing_refund_fact(state: AgentState, proposal: dict[str, Any] | None) -> s
     order = find_order(state.get("orders") or [], str(draft.get("order_id") or ""))
     if order is None:
         return "order"
-    if resolve_line(order, draft) is None:
+    if not draft.get("whole_order") and resolve_line(order, draft) is None:
         return "item"
     if len(str(draft.get("reason") or "")) < MIN_REASON_LENGTH:
         return "reason"
@@ -195,6 +279,12 @@ def order_lines(order: dict[str, Any]) -> list[dict[str, Any]]:
     return [item for item in items if isinstance(item, dict)]
 
 
+def order_item_label(order: dict[str, Any] | None) -> str:
+    if not order:
+        return ""
+    return _order_item_names(order_lines(order))
+
+
 def find_line(order: dict[str, Any], order_item_id: str) -> dict[str, Any] | None:
     wanted = str(order_item_id or "")
     if not wanted:
@@ -210,6 +300,9 @@ def line_total_cents(line: dict[str, Any]) -> int:
 
 
 def resolve_line(order: dict[str, Any], proposal: dict[str, Any]) -> dict[str, Any] | None:
+    if proposal.get("whole_order"):
+        lines = order_lines(order)
+        return lines[0] if lines else None
     item_id = str(proposal.get("order_item_id") or "")
     if item_id:
         return find_line(order, item_id)
@@ -220,13 +313,73 @@ def resolve_line(order: dict[str, Any], proposal: dict[str, Any]) -> dict[str, A
 
 
 def is_partial(proposal: dict[str, Any]) -> bool:
-    return proposal.get("amount_cents") is not None
+    return proposal.get("amount_cents") is not None and not proposal.get("whole_order")
 
 
 def resolved_amount_cents(order: dict[str, Any], proposal: dict[str, Any]) -> int:
-    if is_partial(proposal):
-        return int(proposal.get("amount_cents") or 0)
-    return int(order.get("totalCents") or 0)
+    mapped = map_proposal_to_java(order, proposal)
+    if mapped is None:
+        return 0
+    if mapped.get("amount_cents") is None:
+        return int(order.get("totalCents") or 0)
+    return int(mapped.get("amount_cents") or 0)
+
+
+def map_proposal_to_java(order: dict[str, Any], proposal: dict[str, Any]) -> dict[str, Any] | None:
+    draft = normalize_proposal(proposal) or empty_proposal()
+    lines = order_lines(order)
+    if draft.get("whole_order"):
+        return {"order_item_id": None, "amount_cents": None}
+    amount = draft.get("amount_cents")
+    item_id = str(draft.get("order_item_id") or "")
+    if amount is not None and item_id:
+        return {"order_item_id": item_id, "amount_cents": int(amount)}
+    if amount is not None and not item_id and len(lines) == 1:
+        return {"order_item_id": str(lines[0].get("id") or ""), "amount_cents": int(amount)}
+    if amount is None and item_id:
+        line = find_line(order, item_id)
+        if line is not None and len(lines) == 1 and int(line.get("quantity") or 0) == 1:
+            return {"order_item_id": None, "amount_cents": None}
+        return None
+    if amount is None and not item_id and len(lines) == 1 and int(lines[0].get("quantity") or 0) == 1:
+        return {"order_item_id": None, "amount_cents": None}
+    return None
+
+
+def named_order_lines(order: dict[str, Any], text: str) -> list[dict[str, Any]]:
+    lowered = (text or "").lower()
+    named = []
+    for line in order_lines(order):
+        name = str(line.get("name") or "").strip().lower()
+        sku = str(line.get("sku") or "").strip().lower()
+        if (name and name in lowered) or (sku and sku in lowered):
+            named.append(line)
+    return named
+
+
+def several_partials_requested(state: AgentState, order: dict[str, Any], proposal: dict[str, Any]) -> bool:
+    if not is_partial(proposal):
+        return False
+    text = " ".join(
+        str(getattr(message, "content", "") or "")
+        for message in list(state.get("messages") or [])
+        if getattr(message, "type", "") == "human"
+    )
+    return len(named_order_lines(order, text)) > 1
+
+
+def unsupported_item_return(state: AgentState, order: dict[str, Any], proposal: dict[str, Any]) -> bool:
+    if proposal.get("whole_order") or is_partial(proposal):
+        return False
+    lines = order_lines(order)
+    line = resolve_line(order, proposal)
+    if line is None:
+        return False
+    if len(lines) > 1:
+        return True
+    if int(line.get("quantity") or 0) > 1:
+        return True
+    return bool(ONE_UNIT_WORDS.search(latest_human_text(state)))
 
 
 def parse_created_at(value: Any) -> datetime | None:
@@ -250,15 +403,40 @@ def missing_fact_reply(proposal: dict[str, Any], order: dict[str, Any] | None) -
         return "Which order should I refund?"
     if order is None:
         return None
-    if resolve_line(order, proposal) is None:
+    if not proposal.get("whole_order") and resolve_line(order, proposal) is None:
         return "Which product on that order should I refund?"
     if len(str(proposal.get("reason") or "")) < MIN_REASON_LENGTH:
         return "What happened, and do you want to keep the item or return it?"
     return None
 
 
+def confirmation_reply(state: AgentState) -> str:
+    proposal = normalize_proposal(state.get("refund_proposal")) or empty_proposal()
+    order = find_order(state.get("orders") or [], str(proposal.get("order_id") or ""))
+    if order is None:
+        return "Please confirm the restated refund."
+    lines = order_lines(order)
+    amount = resolved_amount_cents(order, proposal)
+    if proposal.get("whole_order") or (
+        not is_partial(proposal) and map_proposal_to_java(order, proposal) == {"order_item_id": None, "amount_cents": None}
+    ):
+        names = _order_item_names(lines)
+        item_word = "item" if len(lines) == 1 else "items"
+        named = f" of {names}" if names else ""
+        return (
+            f"whole order{named}, {len(lines)} {item_word}, "
+            f"{amount} cents. Please confirm."
+        )
+    line = resolve_line(order, proposal)
+    name = str((line or {}).get("name") or "the item")
+    text = f"partial refund of {amount} cents on {name}."
+    if len(lines) > 1:
+        text += " After this refund, no other refund is possible on this order."
+    return f"{text} Please confirm."
+
+
 def validate_refund_facts(state: AgentState, now: datetime | None = None) -> str | None:
-    proposal = normalize_proposal(state.get("refund_proposal"))
+    proposal = correct_whole_order_flag(state)
     if proposal is None:
         return "I need the order, the product, and a reason before I can file a refund."
 
@@ -283,8 +461,14 @@ def validate_refund_facts(state: AgentState, now: datetime | None = None) -> str
     if created is None or window_days < 1 or created < clock - timedelta(days=window_days):
         return "That order is outside the refund window."
 
+    if several_partials_requested(state, order, proposal):
+        return UNSUPPORTED_SEVERAL_PARTIALS
+
+    if unsupported_item_return(state, order, proposal):
+        return UNSUPPORTED_ITEM_RETURN
+
     line = resolve_line(order, proposal)
-    if line is None:
+    if line is None and not proposal.get("whole_order"):
         return "Which product on that order should I refund?"
 
     reason = str(proposal.get("reason") or "")
@@ -297,13 +481,19 @@ def validate_refund_facts(state: AgentState, now: datetime | None = None) -> str
         if not bool(policy.get("allowPartialRefund")):
             return "Partial refunds are not allowed."
         amount = int(proposal.get("amount_cents") or 0)
-        cap = line_total_cents(line)
+        cap_line = line if line is not None else resolve_line(order, proposal)
+        if cap_line is None:
+            return "A partial refund needs the product line."
+        cap = line_total_cents(cap_line)
         max_percent = int(policy.get("maxPartialPercent") or 0)
         max_partial = cap * max_percent // 100
         if amount <= 0:
             return "The partial refund amount must be greater than 0."
         if amount > cap or amount > max_partial:
             return "That amount is over the partial refund limit for this item."
+
+    if map_proposal_to_java(order, proposal) is None:
+        return UNSUPPORTED_ITEM_RETURN
     return None
 
 
@@ -322,3 +512,18 @@ def refund_amount_for(state: AgentState) -> int:
     if order is None:
         return 0
     return resolved_amount_cents(order, proposal)
+
+
+def _order_item_names(lines: list[dict[str, Any]]) -> str:
+    names: list[str] = []
+    for line in lines:
+        name = str(line.get("name") or "").strip()
+        if not name:
+            continue
+        quantity = int(line.get("quantity") or 0)
+        names.append(f"{quantity} {name}" if quantity > 1 else name)
+    if not names:
+        return ""
+    if len(names) == 1:
+        return names[0]
+    return ", ".join(names[:-1]) + " and " + names[-1]

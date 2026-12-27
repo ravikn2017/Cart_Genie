@@ -28,7 +28,7 @@ interface AssistantContextValue {
 }
 
 const GREETING =
-  'I can answer from the shop catalog, reviews, your orders, and the refund terms. I cannot place orders, pay, or file a refund.';
+  'I can answer from the shop catalog, reviews, your orders, and the refund terms. After you confirm, I can file a refund. I cannot place orders or pay.';
 
 const SESSION_KEY = 'cg_assistant_session';
 const MESSAGES_KEY = 'cg_assistant_messages';

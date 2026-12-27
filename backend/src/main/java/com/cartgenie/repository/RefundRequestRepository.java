@@ -1,6 +1,7 @@
 package com.cartgenie.repository;
 
 import com.cartgenie.entity.RefundRequest;
+import com.cartgenie.entity.RefundRequestStatus;
 import jakarta.persistence.LockModeType;
 import java.util.List;
 import java.util.Optional;
@@ -13,6 +14,8 @@ import org.springframework.data.repository.query.Param;
 public interface RefundRequestRepository extends JpaRepository<RefundRequest, UUID> {
 
     List<RefundRequest> findAllByOrderByCreatedAtDesc();
+
+    boolean existsByOrder_IdAndStatus(UUID orderId, RefundRequestStatus status);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select r from RefundRequest r where r.id = :id")

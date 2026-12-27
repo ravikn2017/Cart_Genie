@@ -6,6 +6,7 @@ from langgraph.graph import END
 
 from app.main import app
 from graph.shop_graph import compiled_graph, route_after_assistant
+from nodes.explain_result import explain_result
 from nodes.file_refund import file_refund
 from refund.checks import validate_proposal, validate_refund_facts
 from tests.conftest import (
@@ -50,6 +51,7 @@ def ready_state(**overrides) -> dict:
         "refund_confirmed": True,
         "refund_ready": True,
         "messages": [HumanMessage(content="Yes")],
+        "access_token": make_token(),
         "asked_for_person": False,
         "out_of_scope": False,
         "unresolved_turns": 0,
@@ -97,12 +99,17 @@ def test_first_refund_turn_restates_and_does_not_file(monkeypatch, shop) -> None
 
     response = post_chat("My mug arrived broken, refund that order")
 
-    assert response.json() == {"reply": restatement}
-    assert "AUTO_APPROVED" not in response.json()["reply"]
-    assert "PENDING_APPROVAL" not in response.json()["reply"]
+    reply = response.json()["reply"]
+    assert "whole order" in reply
+    assert "Blue mug" in reply
+    assert "1200" in reply
+    assert "Please confirm" in reply
+    assert "AUTO_APPROVED" not in reply
+    assert "PENDING_APPROVAL" not in reply
+    assert ORDER_A_ID not in reply
 
 
-def test_confirm_on_later_turn_files_fake_refund(monkeypatch, shop) -> None:
+def test_confirm_on_later_turn_files_refund(monkeypatch, shop) -> None:
     restatement = "Full return of the blue mug because it arrived broken. Please confirm."
     fake = StructuredFake(
         [
@@ -119,10 +126,9 @@ def test_confirm_on_later_turn_files_fake_refund(monkeypatch, shop) -> None:
     first = post_chat("My mug arrived broken, refund that order")
     second = post_chat("Yes")
 
-    assert first.json() == {"reply": restatement}
+    assert "Please confirm" in first.json()["reply"]
     reply = second.json()["reply"]
-    assert "AUTO_APPROVED" in reply
-    assert "No real money moved." in reply
+    assert "waiting for a store manager" in reply
     assert "1200" in reply
 
 
@@ -166,8 +172,7 @@ def test_short_reason_unpaid_and_over_cap_become_replies(monkeypatch, shop) -> N
     ) == END
 
 
-def test_confirm_over_limit_waits_for_manager(monkeypatch, shop) -> None:
-    monkeypatch.setenv("FAKE_AUTO_REFUND_LIMIT_CENTS", "500")
+def test_confirm_waits_for_manager_when_java_returns_pending(monkeypatch, shop) -> None:
     restatement = "Full return of the blue mug because it arrived broken. Please confirm."
     fake = StructuredFake(
         [
@@ -189,20 +194,48 @@ def test_confirm_over_limit_waits_for_manager(monkeypatch, shop) -> None:
     assert "AUTO_APPROVED" not in reply
 
 
-def test_amount_under_limit_auto_approves_and_over_limit_waits(monkeypatch) -> None:
-    monkeypatch.setenv("FAKE_AUTO_REFUND_LIMIT_CENTS", "2000")
-    approved = file_refund(ready_state())
-    pending = file_refund(
-        ready_state(
-            orders=[{**PAID_ORDER, "totalCents": 5000}],
-            refund_proposal=refund_proposal(),
-        )
+def test_order_reply_uses_item_details_instead_of_ids(monkeypatch, shop) -> None:
+    fake = StructuredFake(
+        [f"Your recent desk chair transaction is paid: order {ORDER_A_ID}."]
+    )
+    monkeypatch.setattr("nodes.assistant.get_chat_model", lambda: fake)
+
+    response = post_chat("I did a recent transaction", session_id="order-label")
+    reply = response.json()["reply"]
+
+    assert ORDER_A_ID not in reply
+    assert "Blue mug" in reply
+    assert "that item" not in reply
+
+
+def test_auto_approved_reply_hides_the_status_name() -> None:
+    explained = explain_result(
+        {"refund_result": {"status": "AUTO_APPROVED", "amount_cents": 12600}}
     )
 
+    assert explained["reply"] == "The refund of 12600 cents has been returned."
+    assert "AUTO_APPROVED" not in explained["reply"]
+    assert "auto" not in explained["reply"].lower()
+
+
+def test_file_refund_uses_java_status_and_amount(monkeypatch) -> None:
+    def auto_file(*_args, **_kwargs):
+        return {
+            "ok": True,
+            "http_status": 201,
+            "body": {
+                "id": "refund-auto",
+                "status": "AUTO_APPROVED",
+                "amountCents": 1200,
+            },
+        }
+
+    monkeypatch.setattr("nodes.file_refund.file_refund_request", auto_file)
+    approved = file_refund(ready_state())
     assert approved["refund_result"]["status"] == "AUTO_APPROVED"
     assert approved["refund_result"]["amount_cents"] == 1200
-    assert pending["refund_result"]["status"] == "PENDING_APPROVAL"
-    assert pending["refund_result"]["amount_cents"] == 5000
+    assert approved["tool_calls"][0]["arguments"]["order_item_id"] == ""
+    assert approved["tool_calls"][0]["arguments"]["amount_cents"] is None
 
 
 def test_person_request_still_hands_off() -> None:
@@ -264,7 +297,8 @@ def test_refund_follow_ups_do_not_use_the_general_unresolved_handoff(monkeypatch
 
     assert "Please call" not in first.json()["reply"]
     assert "Please call" not in second.json()["reply"]
-    assert third.json()["reply"] == "Full return because you ordered by mistake. Please confirm."
+    assert "Please confirm" in third.json()["reply"]
+    assert "1200" in third.json()["reply"]
 
 
 def test_incomplete_refund_stall_offers_then_hands_off(monkeypatch, shop) -> None:
@@ -348,3 +382,215 @@ def test_file_refund_does_not_change_the_amount() -> None:
         ready_state(refund_proposal=refund_proposal(amount_cents=400, order_item_id=LINE_A_ID))
     )
     assert result["refund_result"]["amount_cents"] == 400
+    assert result["tool_calls"][0]["arguments"]["amount_cents"] == 400
+    assert result["tool_calls"][0]["arguments"]["order_item_id"] == LINE_A_ID
+
+
+def test_pin_failure_sets_tool_constraint_and_does_not_raise(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "nodes.file_refund.file_refund_request",
+        lambda *_args, **_kwargs: {
+            "ok": False,
+            "kind": "tool_constraint",
+            "http_status": None,
+            "message": "pin",
+            "body": None,
+        },
+    )
+    result = file_refund(ready_state())
+    assert result["blocked_by"] == ["tool_constraint"]
+    assert "could not be filed" in result["refund_error"]
+
+
+def test_timeout_does_not_claim_the_refund_failed(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "nodes.file_refund.file_refund_request",
+        lambda *_args, **_kwargs: {
+            "ok": False,
+            "kind": "timeout",
+            "http_status": None,
+            "message": "timeout",
+            "body": None,
+        },
+    )
+    result = file_refund(ready_state())
+    assert result.get("blocked_by") in (None, [])
+    assert result["refund_error"] == "I could not confirm whether it was filed."
+
+
+def test_java_409_sets_backend_policy(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "nodes.file_refund.file_refund_request",
+        lambda *_args, **_kwargs: {
+            "ok": False,
+            "kind": "backend_policy",
+            "http_status": 409,
+            "message": "This order already has a refund request waiting",
+            "body": {"message": "This order already has a refund request waiting"},
+        },
+    )
+    result = file_refund(ready_state())
+    assert result["blocked_by"] == ["backend_policy"]
+    assert result["refund_error"] == (
+        "I cannot file another refund on the Blue mug order. "
+        "That order already has a refund waiting. "
+        "An order can have only one refund."
+    )
+
+
+def test_java_409_already_refunded_names_the_order(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "nodes.file_refund.file_refund_request",
+        lambda *_args, **_kwargs: {
+            "ok": False,
+            "kind": "backend_policy",
+            "http_status": 409,
+            "message": "This order already has a refund",
+            "body": None,
+        },
+    )
+    result = file_refund(ready_state())
+    assert result["refund_error"] == (
+        "I cannot file another refund on the Blue mug order. "
+        "That order already has a refund. "
+        "An order can have only one refund."
+    )
+
+
+TV_LINE_ID = "88888888-8888-8888-8888-888888888888"
+MULTI_ITEM_ORDER = {
+    "id": ORDER_A_ID,
+    "status": "PAID",
+    "totalCents": 205000,
+    "createdAt": "2026-12-20T00:00:00Z",
+    "items": [
+        mug_line(),
+        {
+            "id": TV_LINE_ID,
+            "inventoryId": "99999999-9999-9999-9999-999999999999",
+            "sku": "TV-55",
+            "name": "TV",
+            "quantity": 1,
+            "unitPriceCents": 200000,
+        },
+    ],
+}
+
+
+def test_whole_order_on_several_items_does_not_ask_which_product() -> None:
+    error = validate_refund_facts(
+        ready_state(
+            orders=[MULTI_ITEM_ORDER],
+            refund_proposal=refund_proposal(order_item_id="", whole_order=True),
+            messages=[HumanMessage(content="Return the whole order")],
+        )
+    )
+    assert error is None
+
+
+def test_llm_whole_order_flag_does_not_override_return_one_item() -> None:
+    error = validate_refund_facts(
+        ready_state(
+            orders=[MULTI_ITEM_ORDER],
+            refund_proposal=refund_proposal(order_item_id="", whole_order=True),
+            messages=[HumanMessage(content="Return the Blue mug"), HumanMessage(content="Yes")],
+        )
+    )
+    assert error is not None
+    assert "whole order" in error
+
+
+def test_return_one_item_from_several_files_nothing() -> None:
+    error = validate_refund_facts(
+        ready_state(
+            orders=[MULTI_ITEM_ORDER],
+            refund_proposal=refund_proposal(order_item_id=LINE_A_ID),
+            messages=[HumanMessage(content="Return the mug")],
+        )
+    )
+    assert error is not None
+    assert "whole order" in error
+    assert "part of its price" in error
+    assert "person" in error
+    result = file_refund(
+        ready_state(
+            orders=[MULTI_ITEM_ORDER],
+            refund_proposal=refund_proposal(order_item_id=LINE_A_ID),
+            messages=[HumanMessage(content="Yes")],
+        )
+    )
+    assert result["refund_result"] is None
+
+
+def test_return_one_unit_of_quantity_two_files_nothing() -> None:
+    order = {
+        **PAID_ORDER,
+        "totalCents": 2400,
+        "items": [mug_line(quantity=2)],
+    }
+    error = validate_refund_facts(
+        ready_state(
+            orders=[order],
+            refund_proposal=refund_proposal(),
+            messages=[HumanMessage(content="Return one unit")],
+        )
+    )
+    assert error is not None
+    assert "whole order" in error
+
+
+def test_whole_order_maps_to_no_line_and_no_amount() -> None:
+    from refund.checks import map_proposal_to_java
+
+    mapped = map_proposal_to_java(
+        MULTI_ITEM_ORDER,
+        refund_proposal(order_item_id="", whole_order=True),
+    )
+    assert mapped == {"order_item_id": None, "amount_cents": None}
+
+
+def test_partial_on_one_item_of_several_warns_before_confirm(monkeypatch, shop) -> None:
+    shop_orders = [MULTI_ITEM_ORDER]
+
+    def fake_orders(_access_token: str):
+        return shop_orders
+
+    monkeypatch.setattr("nodes.load_shop_context.get_orders", fake_orders)
+    fake = StructuredFake(
+        [
+            structured_turn(
+                "I can file a partial refund.",
+                answered=False,
+                refund_proposal=refund_proposal(amount_cents=400, order_item_id=LINE_A_ID),
+            )
+        ]
+    )
+    monkeypatch.setattr("nodes.assistant.get_chat_model", lambda: fake)
+
+    response = post_chat("The mug is chipped, keep it and refund 400 cents", session_id="partial-multi")
+    reply = response.json()["reply"]
+    assert "400" in reply
+    assert "no other refund is possible" in reply
+
+
+def test_money_back_on_several_items_hands_off(monkeypatch, shop) -> None:
+    def fake_orders(_access_token: str):
+        return [MULTI_ITEM_ORDER]
+
+    monkeypatch.setattr("nodes.load_shop_context.get_orders", fake_orders)
+    fake = StructuredFake(
+        [
+            structured_turn(
+                "I can refund both.",
+                answered=False,
+                refund_proposal=refund_proposal(amount_cents=400, order_item_id=LINE_A_ID),
+            )
+        ]
+    )
+    monkeypatch.setattr("nodes.assistant.get_chat_model", lambda: fake)
+
+    response = post_chat(
+        "Keep the Blue mug and the TV and give money back on both",
+        session_id="partial-several",
+    )
+    assert "Only one item" in response.json()["reply"] or "Please call" in response.json()["reply"]

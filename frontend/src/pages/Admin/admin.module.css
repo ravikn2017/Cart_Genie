@@ -48,8 +48,14 @@
   display: flex;
   flex-direction: column;
   gap: 0.8rem;
-  max-width: 640px;
+  max-width: 920px;
   color: var(--muted);
+}
+
+.policyGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.7rem 1rem;
 }
 
 .policy p {
@@ -66,9 +72,156 @@
   flex: 1;
 }
 
+.turnsPane {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.turnFilters {
+  --turn-accent: var(--forest);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+:global(html[data-theme='dark']) .turnFilters {
+  --turn-accent: var(--gold);
+}
+
+.turnFilters .turnRangeButton,
+.turnDate {
+  width: 8.75rem;
+}
+
+.turnFilters .turnRangeButton {
+  min-width: 8.75rem;
+  height: 40px;
+}
+
+.turnDate :global(.MuiOutlinedInput-root) {
+  height: 40px;
+  border-radius: 999px;
+  color: var(--turn-accent);
+  font-size: 13px;
+  font-weight: 600;
+  background: transparent;
+}
+
+.turnDate :global(.MuiOutlinedInput-root:hover) {
+  background: color-mix(in srgb, var(--turn-accent) 8%, transparent);
+}
+
+.turnDate :global(.MuiOutlinedInput-input) {
+  padding: 0 12px;
+  color: var(--turn-accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.turnDate :global(.MuiOutlinedInput-notchedOutline) {
+  top: 0;
+  border-radius: 999px;
+  border-color: color-mix(in srgb, var(--turn-accent) 50%, transparent);
+}
+
+.turnDate :global(.MuiOutlinedInput-root:hover .MuiOutlinedInput-notchedOutline),
+.turnDate :global(.MuiOutlinedInput-root.Mui-focused .MuiOutlinedInput-notchedOutline) {
+  border-width: 1px;
+  border-color: var(--turn-accent);
+}
+
+.turnDate :global(input::-webkit-calendar-picker-indicator) {
+  cursor: pointer;
+  opacity: 0.9;
+}
+
+:global(html[data-theme='dark']) .turnDate :global(input::-webkit-calendar-picker-indicator) {
+  filter: invert(78%) sepia(41%) saturate(749%) hue-rotate(358deg) brightness(96%) contrast(91%);
+}
+
+.turnFilters p {
+  margin: 0 0 0 auto;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+}
+
 .turns {
   display: grid;
   gap: 1rem;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.8rem;
+  color: var(--muted);
+}
+
+.turnBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.turnDetailInline {
+  display: none;
+}
+
+.turnDetailSide {
+  display: none;
+}
+
+.turnHint {
+  margin: 0;
+  padding: 1rem 1.1rem;
+  border-radius: 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+@media (min-width: 901px) {
+  .turns {
+    grid-template-columns: minmax(280px, 1fr) minmax(320px, 1.05fr);
+    align-items: start;
+  }
+
+  .turnDetailSide {
+    display: block;
+    position: sticky;
+    top: 5.5rem;
+    max-height: calc(100vh - 6.5rem);
+    overflow: auto;
+    padding-top: 2.45rem;
+  }
+}
+
+@media (max-width: 900px) {
+  .turnDetailInline {
+    display: block;
+  }
+
+  .policyGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.visit {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.visit > h2 {
+  margin: 0.4rem 0 0;
+  font-size: 1rem;
+  color: var(--muted);
+  font-weight: 600;
 }
 
 .turnRow {
@@ -77,6 +230,26 @@
   cursor: pointer;
   font: inherit;
   color: inherit;
+}
+
+.turnRowOpen {
+  border-color: var(--copper);
+}
+
+.techIds {
+  color: var(--muted);
+}
+
+.techIds summary {
+  cursor: pointer;
+}
+
+.copyId {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  word-break: break-all;
 }
 
 .record {

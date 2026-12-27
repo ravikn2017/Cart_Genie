@@ -9,7 +9,6 @@ DEFAULT_JWT_SECRET = "cartgenie-local-dev-jwt-secret-key-32b"
 DEFAULT_JAVA_API_BASE_URL = "http://127.0.0.1:8095"
 DEFAULT_SESSION_IDLE_SECONDS = 1800
 DEFAULT_SUPPORT_PHONE = "1-800-555-0199"
-DEFAULT_FAKE_AUTO_REFUND_LIMIT_CENTS = 2000
 MAX_MODEL_MESSAGES = 20
 UNRESOLVED_HANDOFF_TURNS = 3
 FRUSTRATION_HANDOFF_COUNT = 2
@@ -53,14 +52,3 @@ def support_phone() -> str:
     return phone or DEFAULT_SUPPORT_PHONE
 
 
-def fake_auto_refund_limit_cents() -> int:
-    load_env()
-    raw = os.getenv(
-        "FAKE_AUTO_REFUND_LIMIT_CENTS",
-        str(DEFAULT_FAKE_AUTO_REFUND_LIMIT_CENTS),
-    ).strip()
-    try:
-        value = int(raw)
-    except ValueError:
-        return DEFAULT_FAKE_AUTO_REFUND_LIMIT_CENTS
-    return value if value > 0 else DEFAULT_FAKE_AUTO_REFUND_LIMIT_CENTS

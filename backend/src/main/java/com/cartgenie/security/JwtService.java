@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.Date;
 import java.util.HexFormat;
 import java.util.UUID;
@@ -70,9 +71,38 @@ public class JwtService {
         return Role.valueOf(role.toString());
     }
 
+    public String extractUserId(String token) {
+        Object userId = parseClaims(token).get("userId");
+        return userId == null ? null : userId.toString();
+    }
+
+    public String extractAudience(String token) {
+        Object audience = parseClaims(token).getAudience();
+        if (audience instanceof Collection<?> values) {
+            return values.isEmpty() ? null : String.valueOf(values.iterator().next());
+        }
+        if (audience != null) {
+            return audience.toString();
+        }
+        Object raw = parseClaims(token).get("aud");
+        return raw == null ? null : raw.toString();
+    }
+
     public boolean isTokenValid(String token, String email) {
         Claims claims = parseClaims(token);
         return claims.getSubject().equalsIgnoreCase(email) && claims.getExpiration().after(new Date());
+    }
+
+    public boolean isAgentTokenAllowed(String token, UUID loadedUserId) {
+        if (extractRole(token) != Role.AGENT) {
+            return true;
+        }
+        String audience = extractAudience(token);
+        String userId = extractUserId(token);
+        return "refund-mcp".equals(audience)
+                && userId != null
+                && loadedUserId != null
+                && loadedUserId.toString().equals(userId);
     }
 
     private Claims parseClaims(String token) {

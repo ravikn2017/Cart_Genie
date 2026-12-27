@@ -11,6 +11,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.when;
 
 import com.cartgenie.config.ShopDefaults;
@@ -29,6 +30,9 @@ import com.cartgenie.entity.User;
 import com.cartgenie.exception.BadRequestException;
 import com.cartgenie.exception.ForbiddenException;
 import com.cartgenie.exception.InvalidOrderStateException;
+import com.cartgenie.exception.NotFoundException;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import com.cartgenie.repository.AccountRepository;
 import com.cartgenie.repository.InventoryItemRepository;
 import com.cartgenie.repository.OrderItemRepository;
@@ -72,6 +76,9 @@ class RefundRequestServiceTest {
     private AuditService auditService;
 
     @Mock
+    private RefundPolicyService refundPolicyService;
+
+    @Mock
     private CurrentUser currentUser;
 
     private RefundRequestService refundRequestService;
@@ -88,6 +95,7 @@ class RefundRequestServiceTest {
                 accountRepository,
                 ledgerService,
                 auditService,
+                refundPolicyService,
                 currentUser
         );
         actor = user(Role.CUSTOMER);
@@ -293,12 +301,245 @@ class RefundRequestServiceTest {
         );
     }
 
+    @Test
+    void agentRefundAtLimitZeroWaitsAndMovesNoMoney() {
+        actor.setRole(Role.AGENT);
+        Order order = paidOrder(5_000, actor);
+        InventoryItem item = item(10, 5_000);
+        OrderItem line = line(order, item, 1);
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(orderItemRepository.findByIdAndOrderId(line.getId(), orderId)).thenReturn(Optional.of(line));
+        when(refundRequestRepository.existsByOrder_IdAndStatus(orderId, RefundRequestStatus.PENDING_APPROVAL)).thenReturn(false);
+        when(refundPolicyService.withinAutoRefundLimit(5_000, 1_000)).thenReturn(false);
+        when(refundPolicyService.currentAutoRefundLimitPercent()).thenReturn(0);
+        when(orderItemRepository.findByOrderId(orderId)).thenReturn(List.of(line));
+
+        RefundRequestResponse response = refundRequestService.file(
+                orderId,
+                new CreateRefundRequest(REASON, line.getId(), 1_000L)
+        );
+
+        assertEquals(RefundRequestStatus.PENDING_APPROVAL, response.status());
+        assertEquals(OrderStatus.PAID, response.orderStatus());
+        assertEquals(Role.AGENT, response.requestedByRole());
+        assertEquals(actor.getId(), response.onBehalfOfUserId());
+        assertNull(response.decidedByUserId());
+        assertNull(response.decidedAt());
+        verify(ledgerService, never()).transfer(any(), any(), anyLong(), any(), any());
+        verify(auditService).record(
+                eq(actor),
+                eq(Role.AGENT),
+                eq(AuditService.REFUND_REQUESTED),
+                eq("REFUND_REQUEST"),
+                any(UUID.class),
+                contains("autoRefundLimitPercent=0")
+        );
+    }
+
+    @Test
+    void agentFullReturnAtLimitZeroAlsoWaits() {
+        actor.setRole(Role.AGENT);
+        Order order = paidOrder(5_000, actor);
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(refundRequestRepository.existsByOrder_IdAndStatus(orderId, RefundRequestStatus.PENDING_APPROVAL)).thenReturn(false);
+        when(refundPolicyService.withinAutoRefundLimit(5_000, 5_000)).thenReturn(false);
+        when(refundPolicyService.currentAutoRefundLimitPercent()).thenReturn(0);
+        when(orderItemRepository.findByOrderId(orderId)).thenReturn(List.of());
+
+        RefundRequestResponse response = refundRequestService.file(orderId, new CreateRefundRequest(REASON, null, null));
+
+        assertEquals(RefundRequestStatus.PENDING_APPROVAL, response.status());
+        assertEquals(OrderStatus.PAID, response.orderStatus());
+        verify(ledgerService, never()).transfer(any(), any(), anyLong(), any(), any());
+    }
+
+    @Test
+    void agentRefundInsideThePercentAutoApprovesAndMovesMoney() {
+        actor.setRole(Role.AGENT);
+        Order order = paidOrder(5_000, actor);
+        InventoryItem item = item(10, 5_000);
+        OrderItem line = line(order, item, 1);
+        Account customer = account();
+        Account cash = account();
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(orderItemRepository.findByIdAndOrderId(line.getId(), orderId)).thenReturn(Optional.of(line));
+        when(refundRequestRepository.existsByOrder_IdAndStatus(orderId, RefundRequestStatus.PENDING_APPROVAL)).thenReturn(false);
+        when(refundPolicyService.withinAutoRefundLimit(5_000, 1_000)).thenReturn(true);
+        when(refundPolicyService.currentAutoRefundLimitPercent()).thenReturn(20);
+        when(accountRepository.findByUserId(actor.getId())).thenReturn(Optional.of(customer));
+        when(accountRepository.findByCode(ShopDefaults.PLATFORM_CASH)).thenReturn(Optional.of(cash));
+        when(orderItemRepository.findByOrderId(orderId)).thenReturn(List.of(line));
+
+        RefundRequestResponse response = refundRequestService.file(
+                orderId,
+                new CreateRefundRequest(REASON, line.getId(), 1_000L)
+        );
+
+        assertEquals(RefundRequestStatus.AUTO_APPROVED, response.status());
+        assertEquals(OrderStatus.PARTIALLY_REFUNDED, response.orderStatus());
+        assertNull(response.decidedByUserId());
+        assertEquals(10, item.getStockQuantity());
+        verify(ledgerService).transfer(cash.getId(), customer.getId(), 1_000, LedgerReason.REFUND, order);
+        verify(auditService).record(
+                eq(actor),
+                eq(Role.AGENT),
+                eq(AuditService.REFUND_AUTO_APPROVED),
+                eq("REFUND_REQUEST"),
+                any(UUID.class),
+                contains("autoRefundLimitPercent=20")
+        );
+    }
+
+    @Test
+    void agentCannotRefundAnotherCustomersOrder() {
+        actor.setRole(Role.AGENT);
+        User owner = user(Role.CUSTOMER);
+        Order order = paidOrder(5_000, owner);
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+
+        assertThrows(
+                NotFoundException.class,
+                () -> refundRequestService.file(orderId, new CreateRefundRequest(REASON, null, null))
+        );
+        verify(refundRequestRepository, never()).save(any());
+        verify(auditService, never()).record(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void agentRefundRefusesAWaitingRequestWithAClearMessage() {
+        actor.setRole(Role.AGENT);
+        Order order = paidOrder(5_000, actor);
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(refundRequestRepository.existsByOrder_IdAndStatus(orderId, RefundRequestStatus.PENDING_APPROVAL)).thenReturn(true);
+
+        InvalidOrderStateException error = assertThrows(
+                InvalidOrderStateException.class,
+                () -> refundRequestService.file(orderId, new CreateRefundRequest(REASON, null, null))
+        );
+        assertEquals("This order already has a refund request waiting", error.getMessage());
+        verify(refundRequestRepository, never()).save(any());
+    }
+
+    @Test
+    void agentRefundRefusesAnAlreadyRefundedOrder() {
+        actor.setRole(Role.AGENT);
+        Order order = paidOrder(5_000, actor);
+        order.setStatus(OrderStatus.PARTIALLY_REFUNDED);
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+
+        InvalidOrderStateException error = assertThrows(
+                InvalidOrderStateException.class,
+                () -> refundRequestService.file(orderId, new CreateRefundRequest(REASON, null, null))
+        );
+        assertEquals("This order already has a refund", error.getMessage());
+    }
+
+    @Test
+    void refusedAgentAttemptWritesNoRefundOrAuditRow() {
+        actor.setRole(Role.AGENT);
+        Order order = paidOrder(5_000, actor);
+        InventoryItem item = item(10, 5_000);
+        OrderItem line = line(order, item, 1);
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(orderItemRepository.findByIdAndOrderId(line.getId(), orderId)).thenReturn(Optional.of(line));
+        when(refundRequestRepository.existsByOrder_IdAndStatus(orderId, RefundRequestStatus.PENDING_APPROVAL)).thenReturn(false);
+        doThrow(new BadRequestException("Partial amount exceeds the policy percent"))
+                .when(refundPolicyService)
+                .assertAgentRefundAllowed(order.getCreatedAt(), true, 5_000L, 2_501L);
+
+        assertThrows(
+                BadRequestException.class,
+                () -> refundRequestService.file(orderId, new CreateRefundRequest(REASON, line.getId(), 2_501L))
+        );
+        verify(refundRequestRepository, never()).save(any());
+        verify(auditService, never()).record(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void agentLimitTwentySplitsAutomaticAndWaitingAmounts() {
+        actor.setRole(Role.AGENT);
+        Order order = paidOrder(5_000, actor);
+        InventoryItem item = item(10, 5_000);
+        OrderItem line = line(order, item, 1);
+        Account customer = account();
+        Account cash = account();
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(orderItemRepository.findByIdAndOrderId(line.getId(), orderId)).thenReturn(Optional.of(line));
+        when(refundRequestRepository.existsByOrder_IdAndStatus(orderId, RefundRequestStatus.PENDING_APPROVAL)).thenReturn(false);
+        when(refundPolicyService.withinAutoRefundLimit(5_000, 1_000)).thenReturn(true);
+        when(refundPolicyService.currentAutoRefundLimitPercent()).thenReturn(20);
+        when(accountRepository.findByUserId(actor.getId())).thenReturn(Optional.of(customer));
+        when(accountRepository.findByCode(ShopDefaults.PLATFORM_CASH)).thenReturn(Optional.of(cash));
+        when(orderItemRepository.findByOrderId(orderId)).thenReturn(List.of(line));
+
+        RefundRequestResponse automatic = refundRequestService.file(
+                orderId,
+                new CreateRefundRequest(REASON, line.getId(), 1_000L)
+        );
+        assertEquals(RefundRequestStatus.AUTO_APPROVED, automatic.status());
+
+        order.setStatus(OrderStatus.PAID);
+        when(refundPolicyService.withinAutoRefundLimit(5_000, 1_001)).thenReturn(false);
+        RefundRequestResponse waiting = refundRequestService.file(
+                orderId,
+                new CreateRefundRequest(REASON, line.getId(), 1_001L)
+        );
+        assertEquals(RefundRequestStatus.PENDING_APPROVAL, waiting.status());
+
+        when(refundPolicyService.withinAutoRefundLimit(5_000, 5_000)).thenReturn(false);
+        RefundRequestResponse fullReturn = refundRequestService.file(orderId, new CreateRefundRequest(REASON, null, null));
+        assertEquals(RefundRequestStatus.PENDING_APPROVAL, fullReturn.status());
+    }
+
+    @Test
+    void agentCannotListApproveOrReject() {
+        actor.setRole(Role.AGENT);
+
+        assertThrows(ForbiddenException.class, () -> refundRequestService.list());
+        assertThrows(ForbiddenException.class, () -> refundRequestService.approve(UUID.randomUUID()));
+        assertThrows(ForbiddenException.class, () -> refundRequestService.reject(UUID.randomUUID()));
+    }
+
+    @Test
+    void managerApproveOfAnAgentRequestWritesASecondAuditRow() {
+        actor.setRole(Role.STORE_MANAGER);
+        User customer = user(Role.CUSTOMER);
+        Order order = paidOrder(2_500, customer);
+        InventoryItem item = item(9, 2_500);
+        OrderItem line = line(order, item, 1);
+        RefundRequest pending = pendingRequest(order, null, 2_500);
+        pending.setRequestedBy(customer);
+        pending.setRequestedByRole(Role.AGENT);
+        pending.setOnBehalfOf(customer);
+        Account customerAccount = account();
+        Account cash = account();
+        when(refundRequestRepository.findByIdForUpdate(pending.getId())).thenReturn(Optional.of(pending));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(accountRepository.findByUserId(customer.getId())).thenReturn(Optional.of(customerAccount));
+        when(accountRepository.findByCode(ShopDefaults.PLATFORM_CASH)).thenReturn(Optional.of(cash));
+        when(orderItemRepository.findByOrderId(orderId)).thenReturn(List.of(line));
+        when(inventoryItemRepository.findByIdForUpdate(item.getId())).thenReturn(Optional.of(item));
+
+        RefundRequestResponse response = refundRequestService.approve(pending.getId());
+
+        assertEquals(RefundRequestStatus.APPROVED, response.status());
+        verify(auditService).record(
+                eq(actor),
+                eq(Role.STORE_MANAGER),
+                eq(AuditService.REFUND_APPROVED),
+                eq("REFUND_REQUEST"),
+                eq(pending.getId()),
+                contains("amountCents=2500")
+        );
+    }
+
     private Order paidOrder(long totalCents, User owner) {
         Order order = new Order();
         order.setId(orderId);
         order.setUser(owner);
         order.setStatus(OrderStatus.PAID);
         order.setTotalCents(totalCents);
+        order.setCreatedAt(Instant.now().minus(1, ChronoUnit.DAYS));
         return order;
     }
 

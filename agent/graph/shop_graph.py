@@ -28,6 +28,8 @@ def route_after_assistant(state: AgentState) -> str:
         return "handoff"
     if state.get("refund_stall_handoff"):
         return "handoff"
+    if state.get("refund_handoff"):
+        return "handoff"
     if state.get("refund_ready") and validate_proposal(state) is None:
         return "file_refund"
     if state.get("refund_mode"):

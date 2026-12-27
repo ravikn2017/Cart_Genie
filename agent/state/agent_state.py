@@ -41,6 +41,7 @@ class AgentState(TypedDict, total=False):
     refund_proposal: dict[str, Any] | None
     refund_confirmed: bool
     refund_ready: bool
+    refund_handoff: bool
     refund_amount_cents: int
     refund_result: dict[str, Any] | None
     refund_error: str

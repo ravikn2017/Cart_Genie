@@ -15,6 +15,7 @@ from guards.injection_markers import find_injection_markers
 from nodes.bind_customer import customer_id_from_token
 from observability.record_client import save_flight_record
 from observability.tracing import chat_trace, init_langfuse, mask_data, shutdown_langfuse
+from refund.checks import latest_human_text
 from state import session_store
 from state.session_store import Session
 
@@ -122,6 +123,7 @@ def _invoke_graph(
             "refund_proposal": None,
             "refund_confirmed": False,
             "refund_ready": False,
+            "refund_handoff": False,
             "refund_amount_cents": 0,
             "refund_result": None,
             "refund_error": "",
@@ -182,7 +184,7 @@ def chat(
         last = result["messages"][-1]
         reply = str(last.content)
         if customer_id:
-            _save_turn_record(result, reply)
+            _save_turn_record(result, reply, body.message)
         return ChatResponse(reply=reply)
     except Exception:
         raise HTTPException(status_code=503, detail=UNAVAILABLE) from None
@@ -199,26 +201,93 @@ def end_chat(
     return EndSessionResponse(status="ended")
 
 
-def _save_turn_record(result: dict, reply: str) -> None:
+def _save_turn_record(result: dict, reply: str, customer_message: str) -> None:
     try:
-        save_flight_record(mask_data(data=_flight_record(result, reply)))
+        save_flight_record(mask_data(data=_flight_record(result, reply, customer_message)))
     except Exception:
         LOGGER.error("Could not save the flight record")
 
 
-def _flight_record(result: dict, reply: str) -> dict:
+def _flight_record(result: dict, reply: str, customer_message: str = "") -> dict:
     findings = list(result.get("findings") or [])
     if not findings:
         findings = find_injection_markers(result)
-    return {
+    blocked_by = list(result.get("blocked_by") or [])
+    route = _route(result)
+    record = {
         "turn_id": result.get("turn_id") or "",
         "customer_id": result.get("customer_id") or "",
         "session_id": result.get("session_id") or "",
         "time": result.get("turn_time") or "",
-        "context": result.get("context") or "",
-        "tool_calls": list(result.get("tool_calls") or []),
-        "refund": result.get("refund"),
-        "blocked_by": list(result.get("blocked_by") or []),
-        "findings": findings,
+        "customer_message": customer_message or latest_human_text(result),
         "reply": reply,
+        "route": route,
+        "shop_reads": _shop_reads(result),
+    }
+    if route == "handoff":
+        record["handoff_reason"] = str(result.get("handoff_reason") or "")
+    refund = _refund_summary(result)
+    if refund is not None:
+        record["refund"] = refund
+    if blocked_by:
+        record["blocked_by"] = blocked_by
+    if findings:
+        record["findings"] = findings
+    return record
+
+
+def _route(result: dict) -> str:
+    if result.get("handoff"):
+        return "handoff"
+    if _refund_attempted(result):
+        return "file_refund"
+    return "reply"
+
+
+def _shop_reads(result: dict) -> str | dict:
+    calls = [
+        call
+        for call in list(result.get("tool_calls") or [])
+        if call.get("name") != "file_refund_request"
+    ]
+    failed = next((call for call in calls if call.get("status") != 200), None)
+    if result.get("load_error") or failed is not None:
+        if failed is None:
+            return {"ok": False}
+        return {
+            "ok": False,
+            "name": failed.get("name") or "",
+            "status": failed.get("status"),
+        }
+    return "ok"
+
+
+def _refund_attempted(result: dict) -> bool:
+    return any(
+        call.get("name") == "file_refund_request"
+        for call in list(result.get("tool_calls") or [])
+    )
+
+
+def _refund_summary(result: dict) -> dict | None:
+    if not _refund_attempted(result):
+        return None
+    refund = result.get("refund") if isinstance(result.get("refund"), dict) else {}
+    call = next(
+        (
+            item
+            for item in list(result.get("tool_calls") or [])
+            if item.get("name") == "file_refund_request"
+        ),
+        {},
+    )
+    arguments = call.get("arguments") if isinstance(call.get("arguments"), dict) else {}
+    return {
+        "order_id": arguments.get("order_id") or refund.get("orderId") or "",
+        "order_item_id": arguments.get("order_item_id") or "",
+        "amount_cents": arguments.get("amount_cents")
+        if arguments.get("amount_cents") is not None
+        else refund.get("amountCents"),
+        "status": refund.get("status") or "",
+        "refund_id": str(refund.get("id") or refund.get("refund_id") or ""),
     }

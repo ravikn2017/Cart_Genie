@@ -45,6 +45,7 @@ public class RefundRequestService {
     private final AccountRepository accountRepository;
     private final LedgerService ledgerService;
     private final AuditService auditService;
+    private final RefundPolicyService refundPolicyService;
     private final CurrentUser currentUser;
 
     public RefundRequestService(
@@ -55,6 +56,7 @@ public class RefundRequestService {
             AccountRepository accountRepository,
             LedgerService ledgerService,
             AuditService auditService,
+            RefundPolicyService refundPolicyService,
             CurrentUser currentUser
     ) {
         this.refundRequestRepository = refundRequestRepository;
@@ -64,6 +66,7 @@ public class RefundRequestService {
         this.accountRepository = accountRepository;
         this.ledgerService = ledgerService;
         this.auditService = auditService;
+        this.refundPolicyService = refundPolicyService;
         this.currentUser = currentUser;
     }
 
@@ -77,6 +80,9 @@ public class RefundRequestService {
 
     @Transactional
     public RefundRequestResponse file(UUID orderId, CreateRefundRequest request) {
+        if (actingRole() == Role.AGENT) {
+            return fileForAgent(orderId, request);
+        }
         User actor = requireStaff();
         Role role = actingRole();
         String reason = requireReason(request);
@@ -123,6 +129,90 @@ public class RefundRequestService {
                 row.getId(),
                 "orderId=" + order.getId() + ", amountCents=" + amount
         );
+        return toResponse(row);
+    }
+
+    private RefundRequestResponse fileForAgent(UUID orderId, CreateRefundRequest request) {
+        User customer = currentUser.requireUser();
+        if (actingRole() != Role.AGENT) {
+            throw new ForbiddenException("Agent role required");
+        }
+        String reason = requireReason(request);
+        boolean partial = isPartial(request);
+        Order order = lockOrder(orderId);
+        if (!order.getUser().getId().equals(customer.getId())) {
+            throw new NotFoundException("Order not found");
+        }
+        if (order.getStatus() == OrderStatus.REFUNDED || order.getStatus() == OrderStatus.PARTIALLY_REFUNDED) {
+            throw new InvalidOrderStateException("This order already has a refund");
+        }
+        if (order.getStatus() != OrderStatus.PAID) {
+            throw new InvalidOrderStateException("Only paid orders can be refunded");
+        }
+        if (refundRequestRepository.existsByOrder_IdAndStatus(order.getId(), RefundRequestStatus.PENDING_APPROVAL)) {
+            throw new InvalidOrderStateException("This order already has a refund request waiting");
+        }
+
+        OrderItem line = null;
+        long amount;
+        long itemValue;
+        if (partial) {
+            line = orderItemRepository.findByIdAndOrderId(request.orderItemId(), order.getId())
+                    .orElseThrow(() -> new NotFoundException("Order item not found"));
+            amount = request.amountCents();
+            assertLineAmount(line, amount);
+            try {
+                itemValue = Math.multiplyExact(line.getUnitPriceCents(), line.getQuantity());
+            } catch (ArithmeticException ex) {
+                throw new BadRequestException("Line total is too large");
+            }
+        } else {
+            amount = order.getTotalCents();
+            itemValue = order.getTotalCents();
+        }
+        if (amount <= 0) {
+            throw new BadRequestException("Amount must be greater than zero");
+        }
+
+        refundPolicyService.assertAgentRefundAllowed(order.getCreatedAt(), partial, itemValue, amount);
+        boolean autoApproved = refundPolicyService.withinAutoRefundLimit(itemValue, amount);
+        int limitPercent = refundPolicyService.currentAutoRefundLimitPercent();
+
+        Instant now = Instant.now();
+        RefundRequest row = new RefundRequest();
+        row.setOrder(order);
+        row.setOrderItem(line);
+        row.setAmountCents(amount);
+        row.setReason(reason);
+        row.setRequestedBy(customer);
+        row.setRequestedByRole(Role.AGENT);
+        row.setOnBehalfOf(customer);
+        row.setCreatedAt(now);
+        if (autoApproved) {
+            row.setStatus(RefundRequestStatus.AUTO_APPROVED);
+            row.setDecidedAt(now);
+            row = refundRequestRepository.save(row);
+            applyRefund(order, line, amount);
+            auditService.record(
+                    customer,
+                    Role.AGENT,
+                    AuditService.REFUND_AUTO_APPROVED,
+                    "REFUND_REQUEST",
+                    row.getId(),
+                    "orderId=" + order.getId() + ", amountCents=" + amount + ", autoRefundLimitPercent=" + limitPercent
+            );
+        } else {
+            row.setStatus(RefundRequestStatus.PENDING_APPROVAL);
+            row = refundRequestRepository.save(row);
+            auditService.record(
+                    customer,
+                    Role.AGENT,
+                    AuditService.REFUND_REQUESTED,
+                    "REFUND_REQUEST",
+                    row.getId(),
+                    "orderId=" + order.getId() + ", amountCents=" + amount + ", autoRefundLimitPercent=" + limitPercent
+            );
+        }
         return toResponse(row);
     }
 

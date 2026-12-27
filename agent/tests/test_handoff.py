@@ -30,6 +30,7 @@ def test_ask_for_person_hands_off_with_configured_phone(monkeypatch, shop) -> No
     reply = response.json()["reply"]
     assert DEFAULT_SUPPORT_PHONE in reply
     assert SESSION_ID in reply
+    assert "You asked: I want to talk to a person" in reply
     assert fake.called is True
 
 
@@ -142,6 +143,8 @@ def test_message_after_handoff_repeats_number_without_model(monkeypatch, shop) -
     assert DEFAULT_SUPPORT_PHONE in first.json()["reply"]
     assert DEFAULT_SUPPORT_PHONE in second.json()["reply"]
     assert SESSION_ID in second.json()["reply"]
+    assert "You asked: I want to talk to a person" in second.json()["reply"]
+    assert "Hello again" not in second.json()["reply"]
     assert fake.called is False
 
 
@@ -160,6 +163,27 @@ def test_second_load_error_hands_off(monkeypatch, shop) -> None:
     assert first.json() == {"reply": LOAD_ERROR_REPLY}
     assert DEFAULT_SUPPORT_PHONE in second.json()["reply"]
     assert fake.called is False
+
+
+def test_handoff_uses_customer_words_not_the_model_summary(monkeypatch, shop) -> None:
+    fake = StructuredFake(
+        [
+            structured_turn(
+                "I cannot pay that out.",
+                answered=False,
+                out_of_scope=True,
+                need_summary="Customer wants the proposed $37.25 headphone refund paid out.",
+            )
+        ]
+    )
+    monkeypatch.setattr("nodes.assistant.get_chat_model", lambda: fake)
+
+    response = post_chat("give me the 37 dollars 25 cents you were proposing")
+
+    reply = response.json()["reply"]
+    assert "You asked: give me the 37 dollars 25 cents you were proposing" in reply
+    assert "Customer wants" not in reply
+    assert DEFAULT_SUPPORT_PHONE in reply
 
 
 def test_normal_price_question_does_not_hand_off(monkeypatch, shop) -> None:

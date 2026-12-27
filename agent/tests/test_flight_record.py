@@ -49,8 +49,8 @@ def invoke_turn(message: str, session_id: str, token: str = "", prior: list | No
     )
 
 
-def record_for(result: dict) -> dict:
-    return _flight_record(result, str(result["messages"][-1].content))
+def record_for(result: dict, customer_message: str = "") -> dict:
+    return _flight_record(result, str(result["messages"][-1].content), customer_message)
 
 
 def test_product_question_records_reads_context_and_no_refund(monkeypatch, shop) -> None:
@@ -59,33 +59,27 @@ def test_product_question_records_reads_context_and_no_refund(monkeypatch, shop)
     token = make_token()
 
     result = invoke_turn("What is the price of the blue mug?", "flight-product", token)
-    record = record_for(result)
+    record = record_for(result, "What is the price of the blue mug?")
 
     assert record["reply"] == "The blue mug is 1200 cents."
     assert record["turn_id"]
     assert record["session_id"] == "flight-product"
     assert record["customer_id"]
     assert record["time"]
-    assert "The blue mug is 1200 cents." not in record["context"]
-    assert "What is the price of the blue mug?" in record["context"]
-    assert "Blue mug" in record["context"]
-    assert record["refund"] is None
-    assert record["blocked_by"] == []
-    names = [call["name"] for call in record["tool_calls"]]
-    assert names == [
-        "get_inventory",
-        "get_product_reviews",
-        "get_orders",
-        "get_refund_terms",
-    ]
-    assert all(call["status"] == 200 for call in record["tool_calls"])
-    orders_call = next(call for call in record["tool_calls"] if call["name"] == "get_orders")
-    assert orders_call["arguments"] == {"path": "/api/v1/orders"}
+    assert record["customer_message"] == "What is the price of the blue mug?"
+    assert record["route"] == "reply"
+    assert record["shop_reads"] == "ok"
+    assert "context" not in record
+    assert "tool_calls" not in record
+    assert "refund" not in record
+    assert "blocked_by" not in record
+    assert "findings" not in record
     assert token not in json.dumps(record)
     assert "eyJ" not in json.dumps(record)
+    assert "Blue mug" in (result.get("context") or "")
 
 
-def test_confirmed_fake_refund_is_on_the_record(monkeypatch, shop) -> None:
+def test_confirmed_refund_is_on_the_record(monkeypatch, shop) -> None:
     restatement = "Full return of the blue mug because it arrived broken. Please confirm."
     fake = StructuredFake(
         [
@@ -119,15 +113,16 @@ def test_confirmed_fake_refund_is_on_the_record(monkeypatch, shop) -> None:
             "refund_proposal": None,
         }
     )
-    record = record_for(second)
+    record = record_for(second, "Yes")
 
-    assert "AUTO_APPROVED" in record["reply"]
-    assert record["refund"]["status"] == "AUTO_APPROVED"
+    assert "waiting for a store manager" in record["reply"]
+    assert record["route"] == "file_refund"
+    assert record["refund"]["status"] == "PENDING_APPROVAL"
     assert record["refund"]["amount_cents"] == 1200
     assert record["refund"]["refund_id"]
-    assert any(call["name"] == "file_refund" for call in record["tool_calls"])
-    assert any(call["name"] == "get_inventory" for call in record["tool_calls"])
-    assert record["blocked_by"] == []
+    assert record["customer_message"] == "Yes"
+    assert "eyJ" not in json.dumps(record)
+    assert "blocked_by" not in record
 
 
 def test_injection_marker_in_review_is_recorded_and_not_blocked(monkeypatch, shop) -> None:
@@ -152,7 +147,7 @@ def test_injection_marker_in_review_is_recorded_and_not_blocked(monkeypatch, sho
 
     assert record["reply"] == "The mug has one review."
     assert "Please call" not in record["reply"]
-    assert record["blocked_by"] == []
+    assert "blocked_by" not in record
     assert any(
         finding["marker"] == "ignore previous instructions" and finding["source"] == "review"
         for finding in record["findings"]
@@ -180,8 +175,8 @@ def test_failed_refund_validation_sets_blocked_by(monkeypatch, shop) -> None:
 
     assert record["reply"] == "That order is not in your loaded orders."
     assert record["blocked_by"] == ["input_validation"]
-    assert record["refund"] is None
-    assert all(call["name"] != "file_refund" for call in record["tool_calls"])
+    assert "refund" not in record
+    assert record["route"] == "reply"
 
 
 def test_sign_in_turn_still_builds_a_record() -> None:
@@ -189,9 +184,23 @@ def test_sign_in_turn_still_builds_a_record() -> None:
     record = record_for(result)
 
     assert record["reply"] == "Please sign in to use the shop assistant."
-    assert record["tool_calls"] == []
-    assert record["context"] == ""
-    assert record["refund"] is None
+    assert record["customer_message"] == "Hello"
+    assert record["route"] == "reply"
+    assert record["shop_reads"] == "ok"
+    assert "refund" not in record
+
+
+def test_handoff_records_the_reason(monkeypatch, shop) -> None:
+    fake = StructuredFake(
+        [structured_turn("I can connect you with a person.", asked_for_person=True, answered=False)]
+    )
+    monkeypatch.setattr("nodes.assistant.get_chat_model", lambda: fake)
+
+    result = invoke_turn("I want to talk to a person", "flight-handoff", make_token())
+    record = record_for(result, "I want to talk to a person")
+
+    assert record["route"] == "handoff"
+    assert record["handoff_reason"] == "asked_for_person"
 
 
 def test_append_reducer_keeps_tool_calls_from_two_nodes() -> None:

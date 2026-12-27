@@ -29,6 +29,11 @@ def test_signed_in_chat_saves_a_masked_record(monkeypatch, shop) -> None:
     record = saved[0]
     assert record["reply"] == "The blue mug is 1200 cents."
     assert record["customer_id"]
+    assert record["customer_message"] == "What is the price of the blue mug?"
+    assert record["route"] == "reply"
+    assert record["shop_reads"] == "ok"
+    assert "context" not in record
+    assert "tool_calls" not in record
     dumped = json.dumps(record)
     assert token not in dumped
     assert "eyJ" not in dumped

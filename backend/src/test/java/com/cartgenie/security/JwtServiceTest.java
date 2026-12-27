@@ -54,4 +54,12 @@ class JwtServiceTest {
     void malformedTokenIsRejected() {
         assertThrows(JwtException.class, () -> jwtService.isTokenValid("not-a-jwt", "ada@example.com"));
     }
+
+    @Test
+    void customerTokenDoesNotNeedAnAudience() {
+        UUID userId = UUID.randomUUID();
+        String token = jwtService.generateAccessToken(userId, "ada@example.com", Role.CUSTOMER);
+
+        assertTrue(jwtService.isAgentTokenAllowed(token, userId));
+    }
 }

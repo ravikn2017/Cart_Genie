@@ -93,7 +93,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/refund-terms").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/inventory").hasAnyRole("STORE_MANAGER", "ADMIN")
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/inventory/**").hasAnyRole("STORE_MANAGER", "ADMIN")
-                        .requestMatchers(HttpMethod.POST, "/api/v1/orders/*/refund-requests").hasAnyRole("STORE_MANAGER", "ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/orders/*/refund-requests").hasAnyRole("STORE_MANAGER", "ADMIN", "AGENT")
                         .requestMatchers(HttpMethod.GET, "/api/v1/refund-requests").hasAnyRole("STORE_MANAGER", "ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/v1/refund-requests/*/approve").hasAnyRole("STORE_MANAGER", "ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/v1/refund-requests/*/reject").hasAnyRole("STORE_MANAGER", "ADMIN")

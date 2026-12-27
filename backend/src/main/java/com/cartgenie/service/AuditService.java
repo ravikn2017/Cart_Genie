@@ -21,6 +21,8 @@ public class AuditService {
     public static final String CANCEL = "CANCEL";
     public static final String REFUND_APPROVED = "REFUND_APPROVED";
     public static final String REFUND_REJECTED = "REFUND_REJECTED";
+    public static final String REFUND_AUTO_APPROVED = "REFUND_AUTO_APPROVED";
+    public static final String REFUND_REQUESTED = "REFUND_REQUESTED";
     public static final String INVENTORY_CREATED = "INVENTORY_CREATED";
     public static final String INVENTORY_UPDATED = "INVENTORY_UPDATED";
     public static final String REVIEW_CREATED = "REVIEW_CREATED";

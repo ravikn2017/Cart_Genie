@@ -144,6 +144,7 @@ export interface AgentTurnSummary {
   sessionId: string;
   turnTime: string;
   createdAt: string;
+  customerMessage?: string;
 }
 
 export interface AgentTurn extends AgentTurnSummary {

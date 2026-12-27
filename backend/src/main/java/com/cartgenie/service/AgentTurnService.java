@@ -72,7 +72,7 @@ public class AgentTurnService {
     public List<AgentTurnSummaryResponse> listForAdmin() {
         requireAdmin();
         return agentTurnRepository.findAllByOrderByCreatedAtDesc().stream()
-                .map(AgentTurnSummaryResponse::from)
+                .map(turn -> AgentTurnSummaryResponse.from(turn, customerMessage(turn.getRecord())))
                 .toList();
     }
 
@@ -88,6 +88,39 @@ public class AgentTurnService {
         if (currentUser.requireDetails().getRole() != Role.ADMIN) {
             throw new ForbiddenException("Admin role required");
         }
+    }
+
+    String customerMessage(String record) {
+        if (record == null || record.isBlank()) {
+            return "";
+        }
+        try {
+            JsonNode node = objectMapper.readTree(record);
+            if (node == null || !node.isObject()) {
+                return "";
+            }
+            JsonNode direct = node.get("customer_message");
+            if (direct != null && !direct.asText().isBlank()) {
+                return direct.asText();
+            }
+            JsonNode context = node.get("context");
+            if (context == null || context.isNull()) {
+                return "";
+            }
+            return lastHumanLine(context.asText());
+        } catch (Exception ex) {
+            return "";
+        }
+    }
+
+    private static String lastHumanLine(String context) {
+        String last = "";
+        for (String line : context.split("\n")) {
+            if (line.startsWith("human: ")) {
+                last = line.substring("human: ".length());
+            }
+        }
+        return last;
     }
 
     private JsonNode readJson(String rawBody) {

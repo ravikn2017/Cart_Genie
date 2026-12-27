@@ -87,13 +87,25 @@ class AgentTurnServiceTest {
     @Test
     void listOmitsTheRecordAndRequiresAdmin() {
         when(currentUser.requireDetails()).thenReturn(admin());
-        AgentTurn turn = stored("{\"reply\":\"ok\"}");
+        AgentTurn turn = stored("{\"reply\":\"ok\",\"customer_message\":\"Where is my mug?\"}");
         when(agentTurnRepository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(turn));
 
         List<AgentTurnSummaryResponse> listed = service.listForAdmin();
 
         assertEquals(1, listed.size());
         assertEquals(TURN_ID, listed.get(0).turnId());
+        assertEquals("Where is my mug?", listed.get(0).customerMessage());
+    }
+
+    @Test
+    void listReadsTheLastCustomerLineFromAnOlderFatRecord() {
+        when(currentUser.requireDetails()).thenReturn(admin());
+        AgentTurn turn = stored("{\"context\":\"rules\\n\\nhuman: first\\n\\nai: hi\\n\\nhuman: second\"}");
+        when(agentTurnRepository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(turn));
+
+        List<AgentTurnSummaryResponse> listed = service.listForAdmin();
+
+        assertEquals("second", listed.get(0).customerMessage());
     }
 
     @Test
