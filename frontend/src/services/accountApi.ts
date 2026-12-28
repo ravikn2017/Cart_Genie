@@ -20,3 +20,8 @@ export async function listAccounts(): Promise<Account[]> {
   const response = await apiClient.get<Account[]>('/api/v1/accounts');
   return response.data;
 }
+
+export async function listLedger(): Promise<LedgerEntry[]> {
+  const response = await apiClient.get<LedgerEntry[]>('/api/v1/accounts/ledger');
+  return response.data;
+}

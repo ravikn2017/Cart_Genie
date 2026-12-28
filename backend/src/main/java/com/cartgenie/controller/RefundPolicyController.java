@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+/** Endpoints where staff read the refund policy and admins change it. */
 @RestController
 @RequestMapping("/api/v1/refund-policy")
 @Tag(name = "Refund policy")
@@ -24,6 +25,11 @@ public class RefundPolicyController {
         this.refundPolicyService = refundPolicyService;
     }
 
+    /**
+     * Returns the full policy. Store manager or admin.
+     *
+     * @return the policy
+     */
     @GetMapping
     @PreAuthorize("hasAnyRole('STORE_MANAGER', 'ADMIN')")
     @Operation(summary = "Read the refund rules. Store manager or admin. Staff refunds do not use these rules")
@@ -31,6 +37,14 @@ public class RefundPolicyController {
         return refundPolicyService.getForStaff();
     }
 
+    /**
+     * Changes the given policy fields. Admin only.
+     *
+     * @param request fields to change
+     * @return the updated policy
+     * @throws com.cartgenie.exception.BadRequestException if no field is given or a value is out of
+     *     range
+     */
     @PatchMapping
     @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Change the refund rules. Admin only. Omitted fields stay as they are")

@@ -19,10 +19,18 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+/**
+ * Checks the recorder key on {@code POST /api/v1/agent-turns}, the only route it can open.
+ *
+ * <p>A valid key grants {@link #AUTHORITY} and nothing else. A wrong key gets 401 here. A request
+ * with no key continues and is refused by the route rules.
+ */
 @Component
 public class AgentRecorderFilter extends OncePerRequestFilter {
 
+    /** Request header that carries the recorder key. */
     public static final String HEADER = "X-Agent-Recorder-Key";
+    /** Authority granted to a request with a valid key. */
     public static final String AUTHORITY = "AGENT_RECORDER";
     static final String RECORD_PATH = "/api/v1/agent-turns";
 
@@ -50,6 +58,8 @@ public class AgentRecorderFilter extends OncePerRequestFilter {
     ) throws ServletException, IOException {
         String provided = request.getHeader(HEADER);
         if (provided != null && !provided.isBlank()) {
+            // With no key configured, every provided key is refused. A blank setting must not open
+            // the route.
             if (recorderKey.isEmpty() || !keysMatch(provided.trim(), recorderKey)) {
                 writeUnauthorized(request, response);
                 return;
@@ -64,10 +74,19 @@ public class AgentRecorderFilter extends OncePerRequestFilter {
         filterChain.doFilter(request, response);
     }
 
+    /**
+     * Compares two keys without stopping at the first different byte, so response time does not
+     * reveal how much of a guess was right.
+     *
+     * @param provided key from the request
+     * @param expected configured key
+     * @return true when the keys are identical
+     */
     static boolean keysMatch(String provided, String expected) {
         byte[] providedBytes = provided.getBytes(StandardCharsets.UTF_8);
         byte[] expectedBytes = expected.getBytes(StandardCharsets.UTF_8);
         if (providedBytes.length != expectedBytes.length) {
+            // Do a comparison anyway, so a wrong length takes about as long as a wrong key.
             MessageDigest.isEqual(expectedBytes, expectedBytes);
             return false;
         }
@@ -75,6 +94,8 @@ public class AgentRecorderFilter extends OncePerRequestFilter {
     }
 
     private static String path(HttpServletRequest request) {
+        // The servlet path can be empty, depending on how the servlet is mapped, so fall back to
+        // the URI.
         String servletPath = request.getServletPath();
         if (servletPath != null && !servletPath.isEmpty()) {
             return servletPath;

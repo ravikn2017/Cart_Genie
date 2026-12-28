@@ -1,3 +1,10 @@
+"""Load catalog, reviews, this customer's orders, and the refund terms.
+
+The graph runs this after a customer is bound. Each read goes through
+`tools/java_client.py`. One failed read clears all shop data so the assistant
+does not answer from a partial load.
+"""
+
 from typing import Any
 
 from state.agent_state import AgentState
@@ -10,6 +17,7 @@ from tools.java_client import (
 )
 
 
+# Graph node. Reviews are loaded for every catalog row, then orders and terms.
 def load_shop_context(state: AgentState) -> dict:
     tool_calls: list[dict[str, Any]] = []
     try:
@@ -34,6 +42,7 @@ def load_shop_context(state: AgentState) -> dict:
                 get_product_reviews,
                 inventory_id,
             )
+        # Orders use this customer's token. Catalog, reviews, and terms do not.
         orders = _read(
             tool_calls,
             "get_orders",
@@ -48,6 +57,7 @@ def load_shop_context(state: AgentState) -> dict:
             get_refund_terms,
         )
     except Exception:
+        # Empty data plus load_error. The assistant then replies without calling the model.
         return {
             "catalog": [],
             "reviews": {},
@@ -66,6 +76,7 @@ def load_shop_context(state: AgentState) -> dict:
     }
 
 
+# Records the call even when Java fails, so the flight record can show which read broke.
 def _read(
     tool_calls: list[dict[str, Any]],
     name: str,
@@ -85,6 +96,7 @@ def _read(
     return payload
 
 
+# java_client may return (payload, status) or just the payload. A bare payload counts as 200.
 def _unpack(result: Any) -> tuple[Any, int | None]:
     if isinstance(result, tuple) and len(result) == 2:
         payload, status = result

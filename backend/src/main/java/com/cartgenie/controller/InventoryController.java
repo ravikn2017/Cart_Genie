@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+/** Endpoints for the public catalog and for staff changes to products. */
 @RestController
 @RequestMapping("/api/v1/inventory")
 @Tag(name = "Inventory")
@@ -33,6 +34,13 @@ public class InventoryController {
         this.inventoryService = inventoryService;
     }
 
+    /**
+     * Returns the catalog. Public.
+     *
+     * @param offset products to skip, used only together with a limit
+     * @param limit most products to return, or null for all
+     * @return the products, sorted by SKU
+     */
     @GetMapping
     @SecurityRequirements
     @Operation(summary = "List the public catalog. Optional offset and limit return one slice")
@@ -43,6 +51,14 @@ public class InventoryController {
         return inventoryService.list(offset, limit);
     }
 
+    /**
+     * Creates a product. Store manager or admin.
+     *
+     * @param request product details
+     * @return the new product, with status 201
+     * @throws com.cartgenie.exception.DuplicateSkuException if the SKU is in use
+     * @throws com.cartgenie.exception.BadRequestException if the image address is invalid
+     */
     @PostMapping
     @PreAuthorize("hasAnyRole('STORE_MANAGER', 'ADMIN')")
     @Operation(summary = "Create a product. Store manager or admin")
@@ -50,6 +66,16 @@ public class InventoryController {
         return ResponseEntity.status(HttpStatus.CREATED).body(inventoryService.create(request));
     }
 
+    /**
+     * Changes the given fields of a product. Store manager or admin.
+     *
+     * @param id product id
+     * @param request fields to change
+     * @return the updated product
+     * @throws com.cartgenie.exception.NotFoundException if the product does not exist
+     * @throws com.cartgenie.exception.BadRequestException if no field is given or a value is
+     *     invalid
+     */
     @PatchMapping("/{id}")
     @PreAuthorize("hasAnyRole('STORE_MANAGER', 'ADMIN')")
     @Operation(summary = "Update a product. Store manager or admin. An identical patch writes no audit row")

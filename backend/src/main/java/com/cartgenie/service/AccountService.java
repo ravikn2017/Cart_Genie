@@ -17,6 +17,7 @@ import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/** Reads balances and ledgers, and adds dummy funds to a wallet. */
 @Service
 public class AccountService {
 
@@ -40,11 +41,23 @@ public class AccountService {
         this.currentUser = currentUser;
     }
 
+    /**
+     * Returns the caller's account.
+     *
+     * @return the account and balance
+     * @throws NotFoundException if the caller has no account
+     */
     @Transactional(readOnly = true)
     public AccountResponse getMine() {
         return AccountResponse.from(requireOwnAccount());
     }
 
+    /**
+     * Returns the caller's transfers in both directions, newest first.
+     *
+     * @return the caller's ledger entries
+     * @throws NotFoundException if the caller has no account
+     */
     @Transactional(readOnly = true)
     public List<LedgerEntryResponse> getMyLedger() {
         Account account = requireOwnAccount();
@@ -55,6 +68,16 @@ public class AccountService {
                 .toList();
     }
 
+    /**
+     * Moves dummy money from the opening float to the caller's wallet and writes an audit row.
+     *
+     * @param amountCents amount in cents
+     * @return the account with its new balance
+     * @throws BadRequestException if the amount is missing or not positive
+     * @throws NotFoundException if the caller has no account
+     * @throws com.cartgenie.exception.InsufficientBalanceException if the opening float has run out
+     * @throws IllegalStateException if the opening float account was not seeded
+     */
     @Transactional
     public AccountResponse addFunds(Long amountCents) {
         if (amountCents == null || amountCents <= 0) {
@@ -85,6 +108,12 @@ public class AccountService {
         return AccountResponse.from(requireOwnAccount());
     }
 
+    /**
+     * Returns every platform and customer account.
+     *
+     * @return all accounts
+     * @throws ForbiddenException if the caller is not an admin
+     */
     @Transactional(readOnly = true)
     public List<AccountResponse> listAll() {
         if (currentUser.requireDetails().getRole() != Role.ADMIN) {
@@ -92,6 +121,22 @@ public class AccountService {
         }
         return accountRepository.findAllByOrderByKindAscNameAsc().stream()
                 .map(AccountResponse::from)
+                .toList();
+    }
+
+    /**
+     * Returns every transfer in the shop, newest first.
+     *
+     * @return all ledger entries
+     * @throws ForbiddenException if the caller is not an admin
+     */
+    @Transactional(readOnly = true)
+    public List<LedgerEntryResponse> listLedger() {
+        if (currentUser.requireDetails().getRole() != Role.ADMIN) {
+            throw new ForbiddenException("Admin role required");
+        }
+        return ledgerEntryRepository.findAllFetchedOrderByCreatedAtDesc().stream()
+                .map(LedgerEntryResponse::from)
                 .toList();
     }
 

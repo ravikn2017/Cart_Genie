@@ -21,9 +21,11 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/** Saves the assistant's flight records and shows them to admins. */
 @Service
 public class AgentTurnService {
 
+    /** Largest accepted record, in bytes (1 MiB). */
     public static final int MAX_RECORD_BYTES = 1024 * 1024;
 
     private final AgentTurnRepository agentTurnRepository;
@@ -40,6 +42,15 @@ public class AgentTurnService {
         this.objectMapper = objectMapper;
     }
 
+    /**
+     * Saves one record. Only the ids and the time are checked. The JSON is stored as it arrived.
+     *
+     * @param rawBody record as a JSON object
+     * @return the saved turn
+     * @throws BadRequestException if the body is empty, too large, not a JSON object, or a required
+     *     field is missing or invalid
+     * @throws DuplicateAgentTurnException if the turn is already saved
+     */
     @Transactional
     public AgentTurnResponse save(String rawBody) {
         if (rawBody == null || rawBody.isBlank()) {
@@ -55,6 +66,8 @@ public class AgentTurnService {
         String sessionId = requiredText(node, "session_id");
         Instant turnTime = requiredTime(node, "time");
 
+        // Gives a clear message. The unique constraint still catches two posts that arrive
+        // together.
         if (agentTurnRepository.existsByTurnId(turnId)) {
             throw new DuplicateAgentTurnException();
         }
@@ -68,6 +81,12 @@ public class AgentTurnService {
         return AgentTurnResponse.from(agentTurnRepository.save(turn));
     }
 
+    /**
+     * Returns every saved turn without its full record, newest first.
+     *
+     * @return the turn list
+     * @throws ForbiddenException if the caller is not an admin
+     */
     @Transactional(readOnly = true)
     public List<AgentTurnSummaryResponse> listForAdmin() {
         requireAdmin();
@@ -76,6 +95,14 @@ public class AgentTurnService {
                 .toList();
     }
 
+    /**
+     * Returns one turn with its full record.
+     *
+     * @param turnId id created by the agent
+     * @return the turn
+     * @throws ForbiddenException if the caller is not an admin
+     * @throws NotFoundException if the turn does not exist
+     */
     @Transactional(readOnly = true)
     public AgentTurnResponse getForAdmin(UUID turnId) {
         requireAdmin();
@@ -90,6 +117,13 @@ public class AgentTurnService {
         }
     }
 
+    /**
+     * Reads what the customer asked from a stored record. When {@code customer_message} is missing,
+     * the last human line of the model context is used instead.
+     *
+     * @param record stored JSON
+     * @return the message, or an empty string when it cannot be read
+     */
     String customerMessage(String record) {
         if (record == null || record.isBlank()) {
             return "";
@@ -108,11 +142,17 @@ public class AgentTurnService {
                 return "";
             }
             return lastHumanLine(context.asText());
+        // One unreadable record must not break the whole list.
         } catch (Exception ex) {
             return "";
         }
     }
 
+    /**
+     * Finds the last customer line in a stored model context, where the Python agent wrote customer
+     * messages as {@code human: } followed by the text. Only older records need this, because newer
+     * ones have {@code customer_message} and no context. Returns an empty string if no line matches.
+     */
     private static String lastHumanLine(String context) {
         String last = "";
         for (String line : context.split("\n")) {
@@ -130,6 +170,7 @@ public class AgentTurnService {
                 throw new BadRequestException("Malformed JSON request");
             }
             return node;
+        // Keep our own error from being caught by the general handler below.
         } catch (BadRequestException ex) {
             throw ex;
         } catch (Exception ex) {
@@ -167,6 +208,8 @@ public class AgentTurnService {
             return Instant.parse(text);
         } catch (DateTimeParseException ignored) {
             try {
+                // Python writes offsets such as +00:00, which Instant.parse does not accept on
+                // every Java version.
                 return OffsetDateTime.parse(text).toInstant();
             } catch (DateTimeParseException ex) {
                 throw new BadRequestException(field + " is invalid");

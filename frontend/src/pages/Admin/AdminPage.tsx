@@ -14,17 +14,18 @@ import {
   Tooltip,
 } from '@mui/material';
 import { useAuth } from '@/hooks/useAuth';
-import { listAccounts } from '@/services/accountApi';
+import { listAccounts, listLedger } from '@/services/accountApi';
 import { changeUserRole, getAgentTurn, listAgentTurns, listAuditLogs, listUsers } from '@/services/adminApi';
 import { getErrorMessage } from '@/services/httpClient';
 import { fetchRefundPolicy, updateRefundPolicy } from '@/services/refundApi';
 import type { Role, User } from '@/types/auth';
-import type { Account, AgentTurn, AgentTurnSummary, AuditLog, RefundPolicy } from '@/types/shop';
-import { formatCents, formatWhen, roleLabel } from '@/utils/money';
+import type { Account, AgentTurn, AgentTurnSummary, AuditLog, LedgerEntry, RefundPolicy } from '@/types/shop';
+import { formatCents, formatWhen, roleLabel, statusLabel } from '@/utils/money';
 import styles from './admin.module.css';
 
 const ROLES: Role[] = ['CUSTOMER', 'STORE_MANAGER', 'ADMIN'];
 const TURN_PAGE_SIZE = 10;
+const AUDIT_PAGE_SIZE = 20;
 
 type TurnRange = '24h' | '48h' | 'date';
 
@@ -84,17 +85,97 @@ function PolicyField({ label, help, children }: { label: string; help: string; c
   );
 }
 
+function AccountGroup({
+  title,
+  accounts,
+  ledger,
+  accountsById,
+  openedAccountId,
+  onToggle,
+}: {
+  title: string;
+  accounts: Account[];
+  ledger: LedgerEntry[];
+  accountsById: Map<string, Account>;
+  openedAccountId: string | null;
+  onToggle: (accountId: string | null) => void;
+}) {
+  return (
+    <section className={styles.bookSection}>
+      <h2>{title}</h2>
+      {accounts.map((account) => {
+        const open = openedAccountId === account.id;
+        const entries = ledger.filter(
+          (entry) => entry.fromAccountId === account.id || entry.toAccountId === account.id,
+        );
+        return (
+          <article key={account.id} className={styles.ledgerGroup}>
+            <button
+              type="button"
+              className={styles.ledgerHead}
+              aria-expanded={open}
+              onClick={() => onToggle(open ? null : account.id)}
+            >
+              <div>
+                <h3>{accountTitle(account)}</h3>
+                <p>
+                  {account.kind === 'PLATFORM' ? 'Platform' : 'Customer wallet'}
+                  {account.userId ? ` · ${account.userId.slice(0, 8)}` : ''}
+                  {` · ${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`}
+                </p>
+              </div>
+              <strong>{formatCents(account.balanceCents)}</strong>
+            </button>
+            {open ? (
+              <div className={styles.ledgerBody}>
+                {entries.length === 0 ? <p>No transfers on this account.</p> : null}
+                {entries.length > 0 ? (
+                  <div className={styles.ledgerTable} role="table" aria-label={`${accountTitle(account)} ledger`}>
+                    <div className={styles.ledgerCols} role="row">
+                      <span>When</span>
+                      <span>Particulars</span>
+                      <span>Debit</span>
+                      <span>Credit</span>
+                    </div>
+                    {entries.map((entry) => {
+                      const incoming = entry.toAccountId === account.id;
+                      return (
+                        <div key={entry.id} className={styles.ledgerLine} role="row">
+                          <span>{formatWhen(entry.createdAt)}</span>
+                          <span>{ledgerParticulars(entry, account, accountsById)}</span>
+                          <span>{incoming ? '' : formatCents(entry.amountCents)}</span>
+                          <span>{incoming ? formatCents(entry.amountCents) : ''}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </article>
+        );
+      })}
+    </section>
+  );
+}
+
 export default function AdminPage() {
   const { user } = useAuth();
   const [tab, setTab] = useState(0);
   const [users, setUsers] = useState<User[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const [ledger, setLedger] = useState<LedgerEntry[]>([]);
+  const [openedAccountId, setOpenedAccountId] = useState<string | null>(null);
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [turns, setTurns] = useState<AgentTurnSummary[]>([]);
   const [openedTurn, setOpenedTurn] = useState<AgentTurn | null>(null);
   const [turnRange, setTurnRange] = useState<TurnRange>('24h');
   const [turnDate, setTurnDate] = useState(() => todayDateValue());
   const [turnPage, setTurnPage] = useState(1);
+  const [auditRange, setAuditRange] = useState<TurnRange>('24h');
+  const [auditDate, setAuditDate] = useState(() => todayDateValue());
+  const [auditPage, setAuditPage] = useState(1);
+  const [openedLogId, setOpenedLogId] = useState<string | null>(null);
   const [policy, setPolicy] = useState<RefundPolicy | null>(null);
   const [limit, setLimit] = useState('');
   const [windowDays, setWindowDays] = useState('');
@@ -110,6 +191,22 @@ export default function AdminPage() {
     users.forEach((person) => next.set(person.id, person));
     return next;
   }, [users]);
+  const accountsById = useMemo(() => {
+    const next = new Map<string, Account>();
+    accounts.forEach((account) => next.set(account.id, account));
+    return next;
+  }, [accounts]);
+  const platformAccounts = useMemo(
+    () => accounts.filter((account) => account.kind === 'PLATFORM'),
+    [accounts],
+  );
+  const customerAccounts = useMemo(
+    () => accounts.filter((account) => account.kind === 'CUSTOMER'),
+    [accounts],
+  );
+  const openingFloat = platformAccounts.find((account) => account.code === 'OPENING_FLOAT');
+  const platformCash = platformAccounts.find((account) => account.code === 'PLATFORM_CASH');
+  const customerWalletCents = customerAccounts.reduce((sum, account) => sum + account.balanceCents, 0);
   const filteredTurns = useMemo(
     () => filterTurns(turns, turnRange, turnDate),
     [turns, turnRange, turnDate],
@@ -121,6 +218,17 @@ export default function AdminPage() {
     return filteredTurns.slice(start, start + TURN_PAGE_SIZE);
   }, [filteredTurns, currentTurnPage]);
   const visits = useMemo(() => groupTurnsByVisit(pagedTurns), [pagedTurns]);
+  const filteredLogs = useMemo(
+    () => filterLogs(logs, auditRange, auditDate),
+    [logs, auditRange, auditDate],
+  );
+  const auditPageCount = Math.max(1, Math.ceil(filteredLogs.length / AUDIT_PAGE_SIZE));
+  const currentAuditPage = Math.min(auditPage, auditPageCount);
+  const pagedLogs = useMemo(() => {
+    const start = (currentAuditPage - 1) * AUDIT_PAGE_SIZE;
+    return filteredLogs.slice(start, start + AUDIT_PAGE_SIZE);
+  }, [filteredLogs, currentAuditPage]);
+  const auditDays = useMemo(() => groupLogsByDay(pagedLogs), [pagedLogs]);
 
   const showPolicy = (nextPolicy: RefundPolicy) => {
     setPolicy(nextPolicy);
@@ -144,6 +252,12 @@ export default function AdminPage() {
     setAccounts(nextAccounts);
     setLogs(nextLogs);
     showPolicy(nextPolicy);
+    try {
+      setLedger(await listLedger());
+    } catch (err) {
+      setLedger([]);
+      setError(getErrorMessage(err));
+    }
     setTurns(await listAgentTurns());
   };
 
@@ -163,6 +277,11 @@ export default function AdminPage() {
   useEffect(() => {
     setTurnPage(1);
   }, [turnRange, turnDate]);
+
+  useEffect(() => {
+    setAuditPage(1);
+    setOpenedLogId(null);
+  }, [auditRange, auditDate]);
 
   useEffect(() => {
     if (openedTurn && !filteredTurns.some((turn) => turn.turnId === openedTurn.turnId)) {
@@ -243,7 +362,7 @@ export default function AdminPage() {
       {notice ? <Alert severity="success">{notice}</Alert> : null}
       <Tabs value={tab} onChange={(_event, value: number) => setTab(value)}>
         <Tab label="People" />
-        <Tab label="Books" />
+        <Tab label="Accounts" />
         <Tab label="Audit" />
         <Tab label="Turns" />
         <Tab label="Policy" />
@@ -273,29 +392,125 @@ export default function AdminPage() {
         </div>
       ) : null}
       {tab === 1 ? (
-        <div className={styles.list}>
-          {accounts.map((account) => (
-            <article key={account.id} className={styles.row}>
-              <div>
-                <h2>{account.code || account.name}</h2>
-                <p>{account.kind}{account.userId ? ` · ${account.userId.slice(0, 8)}` : ''}</p>
-              </div>
-              <strong>{formatCents(account.balanceCents)}</strong>
+        <div className={styles.books}>
+          <div className={styles.bookTotals}>
+            <article>
+              <p>Opening float</p>
+              <strong>{openingFloat ? formatCents(openingFloat.balanceCents) : '—'}</strong>
             </article>
-          ))}
+            <article>
+              <p>Platform cash</p>
+              <strong>{platformCash ? formatCents(platformCash.balanceCents) : '—'}</strong>
+            </article>
+            <article>
+              <p>Customer wallets</p>
+              <strong>{formatCents(customerWalletCents)}</strong>
+            </article>
+          </div>
+          <AccountGroup
+            title="Platform accounts"
+            accounts={platformAccounts}
+            ledger={ledger}
+            accountsById={accountsById}
+            openedAccountId={openedAccountId}
+            onToggle={setOpenedAccountId}
+          />
+          <AccountGroup
+            title="Customer accounts"
+            accounts={customerAccounts}
+            ledger={ledger}
+            accountsById={accountsById}
+            openedAccountId={openedAccountId}
+            onToggle={setOpenedAccountId}
+          />
         </div>
       ) : null}
       {tab === 2 ? (
-        <div className={styles.list}>
-          {logs.map((log) => (
-            <article key={log.id} className={styles.row}>
-              <div>
-                <h2>{log.action}</h2>
-                <p>{log.actorRole ?? 'Unknown'} · {log.entityType} · {formatWhen(log.createdAt)}</p>
-                {log.detail ? <p>{log.detail}</p> : null}
+        <div className={styles.turnsPane}>
+          <div className={styles.turnFilters}>
+            <Button
+              className={styles.turnRangeButton}
+              size="small"
+              variant={auditRange === '24h' ? 'contained' : 'outlined'}
+              onClick={() => setAuditRange('24h')}
+            >
+              Last 24 hours
+            </Button>
+            <Button
+              className={styles.turnRangeButton}
+              size="small"
+              variant={auditRange === '48h' ? 'contained' : 'outlined'}
+              onClick={() => setAuditRange('48h')}
+            >
+              Last 48 hours
+            </Button>
+            <TextField
+              className={styles.turnDate}
+              size="small"
+              type="date"
+              value={auditDate}
+              onChange={(event) => {
+                setAuditDate(event.target.value);
+                setAuditRange('date');
+              }}
+              inputProps={{ 'aria-label': 'Audit date' }}
+            />
+            <p>{filteredLogs.length} {filteredLogs.length === 1 ? 'event' : 'events'}</p>
+          </div>
+          {logs.length === 0 ? <p>No audit events yet.</p> : null}
+          {logs.length > 0 && filteredLogs.length === 0 ? <p>No audit events in this time range.</p> : null}
+          {auditDays.map((day) => (
+            <section key={day.key} className={styles.auditDay}>
+              <h2>{day.label}</h2>
+              <div className={styles.auditTable} role="table" aria-label={`Audit events on ${day.label}`}>
+                <div className={styles.auditHead} role="row">
+                  <span>Time</span>
+                  <span>Event</span>
+                  <span>Who</span>
+                  <span>Summary</span>
+                </div>
+                {day.logs.map((log) => {
+                  const open = openedLogId === log.id;
+                  return (
+                    <div key={log.id} className={styles.auditBlock}>
+                      <button
+                        type="button"
+                        className={`${styles.auditRow}${open ? ` ${styles.auditRowOpen}` : ''}`}
+                        aria-expanded={open}
+                        onClick={() => setOpenedLogId(open ? null : log.id)}
+                      >
+                        <span>{formatClock(log.createdAt)}</span>
+                        <strong>{auditActionLabel(log.action)}</strong>
+                        <span>{auditWho(log)}</span>
+                        <span>{auditSummary(log)}</span>
+                      </button>
+                      {open ? (
+                        <div className={styles.auditDetail}>
+                          <p>{log.entityType}{log.entityId ? ` · ${log.entityId}` : ''}</p>
+                          {log.detail ? <p>{log.detail}</p> : <p>No extra detail.</p>}
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })}
               </div>
-            </article>
+            </section>
           ))}
+          {auditPageCount > 1 ? (
+            <div className={styles.pager}>
+              <Button size="small" disabled={currentAuditPage <= 1} onClick={() => setAuditPage(currentAuditPage - 1)}>
+                Previous
+              </Button>
+              <span>Page {currentAuditPage} of {auditPageCount}</span>
+              <Button
+                size="small"
+                disabled={currentAuditPage >= auditPageCount}
+                onClick={() => setAuditPage(currentAuditPage + 1)}
+              >
+                Next
+              </Button>
+            </div>
+          ) : null}
         </div>
       ) : null}
       {tab === 3 ? (
@@ -564,6 +779,32 @@ function formatVisitTime(value: string): string {
   return new Intl.DateTimeFormat(undefined, { timeStyle: 'short' }).format(new Date(value));
 }
 
+function accountTitle(account: Account): string {
+  if (account.code === 'OPENING_FLOAT') {
+    return 'Opening float';
+  }
+  if (account.code === 'PLATFORM_CASH') {
+    return 'Platform cash';
+  }
+  return account.name;
+}
+
+function ledgerParticulars(
+  entry: LedgerEntry,
+  account: Account,
+  accountsById: Map<string, Account>,
+): string {
+  const incoming = entry.toAccountId === account.id;
+  const otherId = incoming ? entry.fromAccountId : entry.toAccountId;
+  const other = accountsById.get(otherId);
+  const otherName = other ? accountTitle(other) : 'another account';
+  const reason = statusLabel(entry.reason);
+  const order = entry.orderId ? ` · order …${entry.orderId.slice(-4)}` : '';
+  return incoming
+    ? `${reason} from ${otherName}${order}`
+    : `${reason} to ${otherName}${order}`;
+}
+
 function todayDateValue(): string {
   return localDateKey(new Date().toISOString());
 }
@@ -583,6 +824,92 @@ function filterTurns(turns: AgentTurnSummary[], range: TurnRange, date: string):
   const hours = range === '48h' ? 48 : 24;
   const cutoff = Date.now() - hours * 60 * 60 * 1000;
   return turns.filter((turn) => new Date(turn.turnTime).getTime() >= cutoff);
+}
+
+function filterLogs(logs: AuditLog[], range: TurnRange, date: string): AuditLog[] {
+  if (range === 'date') {
+    return logs.filter((log) => localDateKey(log.createdAt) === date);
+  }
+  const hours = range === '48h' ? 48 : 24;
+  const cutoff = Date.now() - hours * 60 * 60 * 1000;
+  return logs.filter((log) => new Date(log.createdAt).getTime() >= cutoff);
+}
+
+function groupLogsByDay(logs: AuditLog[]): { key: string; label: string; logs: AuditLog[] }[] {
+  const groups = new Map<string, AuditLog[]>();
+  logs.forEach((log) => {
+    const key = localDateKey(log.createdAt);
+    const current = groups.get(key) ?? [];
+    current.push(log);
+    groups.set(key, current);
+  });
+  return [...groups.entries()].map(([key, dayLogs]) => ({
+    key,
+    label: new Intl.DateTimeFormat(undefined, { dateStyle: 'full' }).format(new Date(`${key}T12:00:00`)),
+    logs: dayLogs,
+  }));
+}
+
+function formatClock(value: string): string {
+  return new Intl.DateTimeFormat(undefined, { timeStyle: 'short' }).format(new Date(value));
+}
+
+function auditActionLabel(action: string): string {
+  return action
+    .toLowerCase()
+    .split('_')
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+function auditWho(log: AuditLog): string {
+  const role = log.actorRole ? log.actorRole.toLowerCase().replace('_', ' ') : 'unknown';
+  return `${role} · ${log.entityType.toLowerCase().replace('_', ' ')}`;
+}
+
+function auditSummary(log: AuditLog): string {
+  const fields = parseDetail(log.detail);
+  const parts: string[] = [];
+  const cents = fields.amountCents ?? fields.totalCents ?? fields.priceCents;
+  if (cents && /^\d+$/.test(cents)) {
+    parts.push(formatCents(Number(cents)));
+  }
+  if (fields.orderId) {
+    parts.push(`order …${fields.orderId.slice(-4)}`);
+  }
+  if (fields.autoRefundLimitPercent) {
+    parts.push(`limit ${fields.autoRefundLimitPercent}%`);
+  }
+  if (fields.sku) {
+    parts.push(fields.sku);
+  }
+  if (fields.name) {
+    parts.push(fields.name);
+  }
+  if (fields.role) {
+    parts.push(fields.role.toLowerCase().replace('_', ' '));
+  }
+  if (fields.rating) {
+    parts.push(`${fields.rating} stars`);
+  }
+  if (parts.length > 0) {
+    return parts.join(' · ');
+  }
+  return log.detail?.trim() || log.entityType.toLowerCase().replace('_', ' ');
+}
+
+function parseDetail(detail: string | null): Record<string, string> {
+  const fields: Record<string, string> = {};
+  if (!detail) {
+    return fields;
+  }
+  detail.split(',').forEach((part) => {
+    const split = part.indexOf('=');
+    if (split > 0) {
+      fields[part.slice(0, split).trim()] = part.slice(split + 1).trim();
+    }
+  });
+  return fields;
 }
 
 function groupTurnsByVisit(turns: AgentTurnSummary[]): { sessionId: string; startedAt: string; turns: AgentTurnSummary[] }[] {

@@ -9,33 +9,46 @@ import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import java.time.Instant;
 
+/**
+ * Refund rules for the shopping assistant, held in a single row. Staff refunds do not use them.
+ */
 @Entity
 @Table(name = "refund_policy")
 public class RefundPolicy {
 
+    /** Id of the only row. The database rejects any other id. */
     public static final short SINGLETON_ID = 1;
 
     @Id
     private Short id;
 
+    /**
+     * Largest refund approved without staff, as a percent of the item value. Zero sends every agent
+     * refund to a manager.
+     */
     @Column(name = "auto_refund_limit_percent", nullable = false)
     private int autoRefundLimitPercent;
 
+    /** Days after the order was placed in which an agent refund is accepted. */
     @Column(name = "refund_window_days", nullable = false)
     private int refundWindowDays;
 
     @Column(name = "allow_partial_refund", nullable = false)
     private boolean allowPartialRefund;
 
+    /** Largest partial refund, as a percent of the line total. */
     @Column(name = "max_partial_percent", nullable = false)
     private int maxPartialPercent;
 
+    /** Refund terms shown to customers. */
     @Column(name = "customer_terms", nullable = false, length = 4000)
     private String customerTerms;
 
+    /** Follow-up limit for refund chats. The Python agent applies it, not this API. */
     @Column(name = "refund_follow_up_limit", nullable = false)
     private int refundFollowUpLimit;
 
+    /** Follow-up limit for order chats. The Python agent applies it, not this API. */
     @Column(name = "order_follow_up_limit", nullable = false)
     private int orderFollowUpLimit;
 

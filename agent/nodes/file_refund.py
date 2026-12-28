@@ -1,3 +1,10 @@
+"""File a confirmed refund through the refund MCP server.
+
+The graph runs this only after the customer confirmed and `validate_proposal`
+passed. This node checks the proposal again, mints a short agent token, and
+calls `file_refund_request`. `explain_result` then writes the customer sentence.
+"""
+
 from mcp_client.refund_client import file_refund_request
 from refund.checks import (
     correct_whole_order_flag,
@@ -16,6 +23,7 @@ ONE_REFUND_RULE = "An order can have only one refund."
 TIMEOUT_REPLY = "I could not confirm whether it was filed."
 
 
+# Graph node. A validation miss never calls Java. A Java refusal is stored as refund_error.
 def file_refund(state: AgentState) -> dict:
     proposal = correct_whole_order_flag(state) or normalize_proposal(state.get("refund_proposal")) or {}
     order = find_order(state.get("orders") or [], str(proposal.get("order_id") or ""))
@@ -30,6 +38,7 @@ def file_refund(state: AgentState) -> dict:
         },
         "status": None,
     }
+    # The router already checked this. Check again so a stale proposal cannot be filed.
     error = validate_proposal(state)
     if error or mapped is None:
         return {
@@ -42,6 +51,7 @@ def file_refund(state: AgentState) -> dict:
         }
 
     try:
+        # The customer token is exchanged for a short token that can file this refund.
         agent_token = mint_agent_token(str(state.get("access_token") or ""))
     except Exception:
         call["status"] = None
@@ -98,6 +108,7 @@ def file_refund(state: AgentState) -> dict:
     return _failed(call, "backend_policy", safe, body=result.get("body"))
 
 
+# Called on HTTP 409. Names the order by its items, not by the order id.
 def waiting_reply(order: dict | None, java_message: str) -> str:
     label = order_item_label(order)
     named = f"the {label} order" if label else "that order"
@@ -111,12 +122,14 @@ def waiting_reply(order: dict | None, java_message: str) -> str:
     return f"I cannot file another refund on {named}. {status} {ONE_REFUND_RULE}"
 
 
+# Pass a 400 or 404 reason only when it does not mention a token. Auth failures stay generic.
 def _safe_java_reason(http_status: int | None, message: str) -> str:
     if http_status in (400, 404) and message and "token" not in message.lower():
         return f"{BACKEND_POLICY_REPLY} {message}"
     return TOOL_CONSTRAINT_REPLY if http_status in (401, 403) else BACKEND_POLICY_REPLY
 
 
+# Shared failure shape. explain_result reads refund_error and writes the customer sentence.
 def _failed(call: dict, blocked: str, reply: str, body=None) -> dict:
     return {
         "refund_result": None,

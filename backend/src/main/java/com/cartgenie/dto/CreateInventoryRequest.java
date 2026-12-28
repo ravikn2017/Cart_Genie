@@ -5,6 +5,18 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
+/**
+ * Request to create a product. Blank optional text is stored as null.
+ *
+ * @param sku unique SKU
+ * @param name product name
+ * @param description optional description
+ * @param brand optional brand
+ * @param category optional category
+ * @param imageUrl optional image address, starting with http:// or https://
+ * @param priceCents price in cents, zero or more
+ * @param stockQuantity opening stock, zero or more
+ */
 public record CreateInventoryRequest(
         @NotBlank(message = "SKU is required")
         @Size(max = 64, message = "SKU is too long")

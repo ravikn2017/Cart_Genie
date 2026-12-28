@@ -9,6 +9,7 @@ import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/** Loads users from the database for Spring Security. */
 @Service
 public class CustomUserDetailsService implements UserDetailsService {
 
@@ -18,6 +19,13 @@ public class CustomUserDetailsService implements UserDetailsService {
         this.userRepository = userRepository;
     }
 
+    /**
+     * Finds a user by email, ignoring case.
+     *
+     * @param username the user's email
+     * @return the user with their stored role
+     * @throws UsernameNotFoundException if no user has that email
+     */
     @Override
     @Transactional(readOnly = true)
     public UserDetails loadUserByUsername(String username) {

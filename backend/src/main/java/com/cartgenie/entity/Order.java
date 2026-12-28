@@ -17,6 +17,7 @@ import jakarta.persistence.Version;
 import java.time.Instant;
 import java.util.UUID;
 
+/** A customer's order. Its total and line prices are fixed when it is placed. */
 @Entity
 @Table(name = "orders")
 public class Order {
@@ -36,6 +37,9 @@ public class Order {
     @Column(name = "total_cents", nullable = false)
     private long totalCents;
 
+    /**
+     * Amount returned so far, in cents. The database keeps it between zero and the order total.
+     */
     @Column(name = "refunded_cents", nullable = false)
     private long refundedCents;
 
@@ -45,6 +49,10 @@ public class Order {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    /**
+     * Optimistic lock. A save based on an outdated copy fails instead of overwriting a newer
+     * status.
+     */
     @Version
     @Column(nullable = false)
     private Integer version;

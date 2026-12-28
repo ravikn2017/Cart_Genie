@@ -12,9 +12,13 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/** Writes and lists the audit trail. Rows can be added but never changed or deleted. */
 @Service
 public class AuditService {
 
+    /**
+     * Action names stored in the audit log. Existing rows keep these values, so do not rename them.
+     */
     public static final String REGISTER = "REGISTER";
     public static final String ORDER_PLACED = "ORDER_PLACED";
     public static final String PAYMENT = "PAYMENT";
@@ -38,6 +42,17 @@ public class AuditService {
         this.currentUser = currentUser;
     }
 
+    /**
+     * Adds an audit row. It joins the caller's transaction, so no row is kept if the action rolls
+     * back.
+     *
+     * @param actor user who did the action
+     * @param actorRole role the actor used, kept as it was at the time
+     * @param action one of the action names in this class
+     * @param entityType kind of record affected, such as {@code ORDER}
+     * @param entityId id of the affected record
+     * @param detail short free text. The column holds 2000 characters
+     */
     @Transactional
     public void record(User actor, Role actorRole, String action, String entityType, UUID entityId, String detail) {
         AuditLog log = new AuditLog();
@@ -50,6 +65,12 @@ public class AuditService {
         auditLogRepository.save(log);
     }
 
+    /**
+     * Returns the whole audit log, newest first.
+     *
+     * @return all audit rows
+     * @throws ForbiddenException if the caller is not an admin
+     */
     @Transactional(readOnly = true)
     public List<AuditLogResponse> listForAdmin() {
         if (currentUser.requireDetails().getRole() != Role.ADMIN) {

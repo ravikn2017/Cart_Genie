@@ -4,6 +4,17 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
 
+/**
+ * Request to change the refund rules. Null fields stay as they are.
+ *
+ * @param autoRefundLimitPercent 0 to 100. Zero turns automatic refunds off
+ * @param refundWindowDays at least 1
+ * @param allowPartialRefund whether partial refunds are offered
+ * @param maxPartialPercent 1 to 100
+ * @param customerTerms 20 to 4000 characters
+ * @param refundFollowUpLimit 1 to 20
+ * @param orderFollowUpLimit 1 to 20
+ */
 public record UpdateRefundPolicyRequest(
         @Min(value = 0, message = "Auto refund limit percent must be between 0 and 100")
         @Max(value = 100, message = "Auto refund limit percent must be between 0 and 100")

@@ -18,6 +18,10 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+/**
+ * Endpoints for placing, reading, paying and cancelling orders. Refunds are in
+ * {@link RefundRequestController}.
+ */
 @RestController
 @RequestMapping("/api/v1/orders")
 @Tag(name = "Orders")
@@ -29,6 +33,17 @@ public class OrderController {
         this.orderService = orderService;
     }
 
+    /**
+     * Places an unpaid order straight from the request, without the cart.
+     *
+     * @param request lines to order
+     * @return the new order, with status 201
+     * @throws com.cartgenie.exception.BadRequestException if a product is repeated, or the total is
+     *     zero or too large
+     * @throws com.cartgenie.exception.NotFoundException if a product does not exist
+     * @throws com.cartgenie.exception.InsufficientStockException if a product does not have enough
+     *     stock
+     */
     @PostMapping
     @PreAuthorize("hasRole('CUSTOMER')")
     @Operation(summary = "Place a pending order from the request body. Stock drops. No money moves")
@@ -36,6 +51,11 @@ public class OrderController {
         return ResponseEntity.status(HttpStatus.CREATED).body(orderService.place(request));
     }
 
+    /**
+     * Returns the caller's orders, or every order for staff.
+     *
+     * @return the orders, newest first
+     */
     @GetMapping
     @PreAuthorize("hasRole('CUSTOMER')")
     @Operation(summary = "List the caller's orders. Staff see every order")
@@ -43,6 +63,14 @@ public class OrderController {
         return orderService.list();
     }
 
+    /**
+     * Returns one order.
+     *
+     * @param id order id
+     * @return the order
+     * @throws com.cartgenie.exception.NotFoundException if the order does not exist or belongs to
+     *     another customer
+     */
     @GetMapping("/{id}")
     @PreAuthorize("hasRole('CUSTOMER')")
     @Operation(summary = "Read one order. Another customer gets 404")
@@ -50,6 +78,19 @@ public class OrderController {
         return orderService.get(id);
     }
 
+    /**
+     * Pays an order from the caller's wallet.
+     *
+     * @param id order id
+     * @return the paid order
+     * @throws com.cartgenie.exception.NotFoundException if the order does not exist or belongs to
+     *     another customer
+     * @throws com.cartgenie.exception.ForbiddenException if staff try to pay someone else's order
+     * @throws com.cartgenie.exception.InvalidOrderStateException if the order is not awaiting
+     *     payment
+     * @throws com.cartgenie.exception.InsufficientBalanceException if the wallet does not hold
+     *     enough
+     */
     @PostMapping("/{id}/pay")
     @PreAuthorize("hasRole('CUSTOMER')")
     @Operation(summary = "Pay a pending order from the customer's account. Staff cannot pay someone else's order")
@@ -57,6 +98,18 @@ public class OrderController {
         return orderService.pay(id);
     }
 
+    /**
+     * Cancels an unpaid order and returns its stock.
+     *
+     * @param id order id
+     * @return the cancelled order
+     * @throws com.cartgenie.exception.NotFoundException if the order does not exist or belongs to
+     *     another customer
+     * @throws com.cartgenie.exception.ForbiddenException if staff try to cancel someone else's
+     *     order
+     * @throws com.cartgenie.exception.InvalidOrderStateException if the order is not awaiting
+     *     payment
+     */
     @PostMapping("/{id}/cancel")
     @PreAuthorize("hasRole('CUSTOMER')")
     @Operation(summary = "Cancel an unpaid order and restore stock. No money moves")

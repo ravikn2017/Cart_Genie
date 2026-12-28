@@ -10,6 +10,7 @@ import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.UUID;
 
+/** Flight record of one shopping assistant turn. Rows are written once and never updated. */
 @Entity
 @Table(name = "agent_turns")
 public class AgentTurn {
@@ -18,18 +19,24 @@ public class AgentTurn {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
+    /** Id created by the agent. It is unique, so a repeated post cannot save the turn twice. */
     @Column(name = "turn_id", nullable = false, unique = true, updatable = false)
     private UUID turnId;
 
+    /** Customer id as sent by the agent. It is a plain value with no foreign key to users. */
     @Column(name = "customer_id", nullable = false, updatable = false)
     private UUID customerId;
 
     @Column(name = "session_id", nullable = false, updatable = false)
     private String sessionId;
 
+    /**
+     * When the turn happened, according to the agent. {@code createdAt} is when it was saved here.
+     */
     @Column(name = "turn_time", nullable = false, updatable = false)
     private Instant turnTime;
 
+    /** The full JSON exactly as it was received. */
     @Column(nullable = false, updatable = false, columnDefinition = "TEXT")
     private String record;
 

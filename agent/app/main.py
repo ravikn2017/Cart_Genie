@@ -1,3 +1,10 @@
+"""HTTP entry for the shop assistant.
+
+The browser talks to this service. Each chat turn loads the customer's session,
+runs the shop graph, and returns only the reply text. A signed-in customer is
+required before any shop data is read.
+"""
+
 import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -19,9 +26,13 @@ from refund.checks import latest_human_text
 from state import session_store
 from state.session_store import Session
 
+# Shown to the browser when a turn fails. The real error stays in the server log.
 UNAVAILABLE = "The assistant could not reply."
 LOGGER = logging.getLogger(__name__)
+# auto_error=False: a missing token is not a 401 here. The graph replies "please sign in".
 bearer_scheme = HTTPBearer(auto_error=False)
+# The shop UI is served from Vite on 5174. Credentials stay off because the
+# access token is sent as a Bearer header, not as a cookie.
 CORS_ORIGINS = [
     "http://localhost:5174",
     "http://127.0.0.1:5174",
@@ -30,6 +41,7 @@ CORS_ORIGINS = [
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    # Tracing and the graph picture are set up once, then closed when the process stops.
     init_langfuse()
     export_graph_image()
     yield
@@ -82,6 +94,9 @@ def _invoke_graph(
     turn_time: str,
     config: dict | None = None,
 ) -> dict:
+    # Each turn starts with empty per-turn fields. Counters, the refund draft,
+    # and a handoff already in progress are copied in from the session so the
+    # next message continues the same conversation.
     return compiled_graph.invoke(
         {
             "messages": messages,
@@ -145,6 +160,10 @@ def chat(
     try:
         access_token = bearer_token(credentials)
         customer_id = customer_id_from_token(access_token)
+        # A bad or non-customer token gets an empty session. The graph then
+        # answers with the sign-in message and does not load shop data.
+        # The key is customer id plus session id, so one customer cannot read
+        # another customer's chat by guessing a session id.
         session = session_store.get(body.session_id, customer_id) if customer_id else Session()
         turn_id = str(uuid4())
         turn_time = datetime.now(timezone.utc).isoformat()
@@ -187,6 +206,7 @@ def chat(
             _save_turn_record(result, reply, body.message)
         return ChatResponse(reply=reply)
     except Exception:
+        # Do not leak the exception text to the browser.
         raise HTTPException(status_code=503, detail=UNAVAILABLE) from None
 
 
@@ -196,12 +216,16 @@ def end_chat(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> EndSessionResponse:
     customer_id = customer_id_from_token(bearer_token(credentials))
+    # Ending is a no-op without a customer token. The response is still "ended"
+    # so the UI can clear the chat either way.
     if customer_id:
         session_store.end(body.session_id, customer_id)
     return EndSessionResponse(status="ended")
 
 
 def _save_turn_record(result: dict, reply: str, customer_message: str) -> None:
+    # The customer already has the reply. A recorder outage must not turn
+    # a successful turn into an error.
     try:
         save_flight_record(mask_data(data=_flight_record(result, reply, customer_message)))
     except Exception:
@@ -211,6 +235,7 @@ def _save_turn_record(result: dict, reply: str, customer_message: str) -> None:
 def _flight_record(result: dict, reply: str, customer_message: str = "") -> dict:
     findings = list(result.get("findings") or [])
     if not findings:
+        # Older turns may not have stored findings on the graph result.
         findings = find_injection_markers(result)
     blocked_by = list(result.get("blocked_by") or [])
     route = _route(result)
@@ -224,6 +249,8 @@ def _flight_record(result: dict, reply: str, customer_message: str = "") -> dict
         "route": route,
         "shop_reads": _shop_reads(result),
     }
+    # Optional fields are left off when they do not apply, so a normal reply
+    # record stays small.
     if route == "handoff":
         record["handoff_reason"] = str(result.get("handoff_reason") or "")
     refund = _refund_summary(result)
@@ -245,6 +272,8 @@ def _route(result: dict) -> str:
 
 
 def _shop_reads(result: dict) -> str | dict:
+    # file_refund_request is a write. This summary is only about the shop reads
+    # the assistant used to answer.
     calls = [
         call
         for call in list(result.get("tool_calls") or [])
@@ -282,6 +311,8 @@ def _refund_summary(result: dict) -> dict | None:
         {},
     )
     arguments = call.get("arguments") if isinstance(call.get("arguments"), dict) else {}
+    # Prefer what the agent asked Java to file. Fall back to Java's response
+    # when the tool call did not keep the argument.
     return {
         "order_id": arguments.get("order_id") or refund.get("orderId") or "",
         "order_item_id": arguments.get("order_item_id") or "",

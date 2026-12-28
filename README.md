@@ -45,7 +45,7 @@ The React shop never talks to Postgres. The agent never writes shop money itself
 | Guest | Home, Returns, Terms, Login, Register | Browse public catalog and refund terms |
 | `CUSTOMER` | Catalog, cart, checkout, orders, wallet, assistant | Buy, pay, review, add dummy funds, chat |
 | `STORE_MANAGER` | Inventory, Refunds | Change stock, file and decide staff refunds |
-| `ADMIN` | Admin: People, Books, Audit, Turns, Policy | Everything a manager can do, plus users, balances, audit, flight records, and refund policy |
+| `ADMIN` | Admin: People, Accounts, Audit, Turns, Policy | Everything a manager can do, plus users, balances, audit, flight records, and refund policy |
 
 Registration always creates a `CUSTOMER`. A role in the signup body is ignored. Staff inherit customer routes through the role hierarchy. Store managers and admins do not see Shop Assistant.
 
@@ -302,6 +302,7 @@ A missing token is 401. The wrong role is 403. A customer opening another custom
 ### Admin
 
 - `GET /accounts`
+- `GET /accounts/ledger`
 - `GET /audit-logs`
 - `GET /agent-turns` and `GET /agent-turns/{turnId}`
 - `GET /users` and `PATCH /users/{id}/role` (not their own role)

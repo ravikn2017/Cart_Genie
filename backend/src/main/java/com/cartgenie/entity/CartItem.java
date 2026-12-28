@@ -11,6 +11,11 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import java.util.UUID;
 
+/**
+ * One product in a cart. A product appears at most once per cart.
+ *
+ * <p>No price is stored here. The cart shows the current price, and the order fixes it at checkout.
+ */
 @Entity
 @Table(name = "cart_items")
 public class CartItem {

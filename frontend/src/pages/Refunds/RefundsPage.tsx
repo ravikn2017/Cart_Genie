@@ -32,6 +32,11 @@ export default function RefundsPage() {
 
   const paidOrders = orders.filter((order) => order.status === 'PAID');
   const selected = paidOrders.find((order) => order.id === orderId);
+  const queue = [...requests].sort((left, right) => {
+    const pending = (status: string) => (status === 'PENDING_APPROVAL' ? 0 : 1);
+    return pending(left.status) - pending(right.status) || right.createdAt.localeCompare(left.createdAt);
+  });
+  const waiting = queue.filter((request) => request.status === 'PENDING_APPROVAL').length;
 
   const submit = async () => {
     if (reason.trim().length < 20) {
@@ -88,65 +93,76 @@ export default function RefundsPage() {
     <div className={styles.page}>
       <header>
         <p className={styles.kicker}>Refunds</p>
-        <h1>Send money back</h1>
-        <p className={styles.lead}>A full refund returns the goods. A partial refund returns money on one line and the customer keeps the item.</p>
+        <h1>Refund queue</h1>
+        <p className={styles.lead}>
+          {waiting === 0
+            ? 'Nothing is waiting for a decision.'
+            : `${waiting} request${waiting === 1 ? '' : 's'} waiting for approval.`}
+        </p>
       </header>
       {error ? <Alert severity="error">{error}</Alert> : null}
       {notice ? <Alert severity="success">{notice}</Alert> : null}
-      <section className={styles.form}>
-        <TextField select label="Paid order" value={orderId} onChange={(event) => { setOrderId(event.target.value); setLineId(''); }}>
-          {paidOrders.map((order) => (
-            <MenuItem key={order.id} value={order.id}>
-              {formatCents(order.totalCents)} · {formatWhen(order.createdAt)}
-            </MenuItem>
+      <div className={styles.layout}>
+        <section className={styles.list}>
+          {queue.length === 0 ? <p className={styles.lead}>No refund requests yet.</p> : null}
+          {queue.map((request) => (
+            <article key={request.id} className={styles.card}>
+              <div>
+                <h2>{formatCents(request.amountCents)} · {request.productName}</h2>
+                <p>{request.reason}</p>
+                <p>{request.requestedByName} · {formatWhen(request.createdAt)}</p>
+              </div>
+              <StatusChip status={request.status} />
+              {request.status === 'PENDING_APPROVAL' ? (
+                <div className={styles.actions}>
+                  <Button onClick={() => void decide(request.id, false)}>Reject</Button>
+                  <Button variant="contained" onClick={() => void decide(request.id, true)}>Approve</Button>
+                </div>
+              ) : null}
+            </article>
           ))}
-        </TextField>
-        <TextField select label="Kind" value={mode} onChange={(event) => setMode(event.target.value as 'full' | 'partial')}>
-          <MenuItem value="full">Full return</MenuItem>
-          <MenuItem value="partial">Partial, one line</MenuItem>
-        </TextField>
-        {mode === 'partial' && selected ? (
-          <>
-            <TextField select label="Line" value={lineId} onChange={(event) => setLineId(event.target.value)}>
-              {selected.items.map((item) => (
-                <MenuItem key={item.id} value={item.id}>
-                  {item.name} · max {formatCents(lineTotalCents(item))}
+        </section>
+        <section className={styles.form}>
+          <h2>File a refund</h2>
+          <p className={styles.lead}>A full refund returns the goods. A partial refund returns money on one line.</p>
+          <div className={styles.pair}>
+            <TextField select label="Paid order" value={orderId} onChange={(event) => { setOrderId(event.target.value); setLineId(''); }}>
+              {paidOrders.map((order) => (
+                <MenuItem key={order.id} value={order.id}>
+                  {formatCents(order.totalCents)} · {formatWhen(order.createdAt)}
                 </MenuItem>
               ))}
             </TextField>
-            <TextField label="Amount (USD)" value={amount} onChange={(event) => setAmount(event.target.value)} />
-          </>
-        ) : null}
-        <TextField
-          label="Reason"
-          value={reason}
-          onChange={(event) => setReason(event.target.value)}
-          multiline
-          minRows={3}
-          helperText={`${reason.trim().length} / 20 characters minimum`}
-        />
-        <Button variant="contained" onClick={() => void submit()} disabled={busy}>
-          {busy ? 'Filing…' : 'File refund'}
-        </Button>
-      </section>
-      <section className={styles.list}>
-        {requests.map((request) => (
-          <article key={request.id} className={styles.card}>
-            <div>
-              <h2>{formatCents(request.amountCents)} · {request.productName}</h2>
-              <p>{request.reason}</p>
-              <p>{request.requestedByName} · {formatWhen(request.createdAt)}</p>
+            <TextField select label="Kind" value={mode} onChange={(event) => setMode(event.target.value as 'full' | 'partial')}>
+              <MenuItem value="full">Full return</MenuItem>
+              <MenuItem value="partial">Partial, one line</MenuItem>
+            </TextField>
+          </div>
+          {mode === 'partial' && selected ? (
+            <div className={styles.pair}>
+              <TextField select label="Line" value={lineId} onChange={(event) => setLineId(event.target.value)}>
+                {selected.items.map((item) => (
+                  <MenuItem key={item.id} value={item.id}>
+                    {item.name} · max {formatCents(lineTotalCents(item))}
+                  </MenuItem>
+                ))}
+              </TextField>
+              <TextField label="Amount (USD)" value={amount} onChange={(event) => setAmount(event.target.value)} />
             </div>
-            <StatusChip status={request.status} />
-            {request.status === 'PENDING_APPROVAL' ? (
-              <div className={styles.actions}>
-                <Button onClick={() => void decide(request.id, false)}>Reject</Button>
-                <Button variant="contained" onClick={() => void decide(request.id, true)}>Approve</Button>
-              </div>
-            ) : null}
-          </article>
-        ))}
-      </section>
+          ) : null}
+          <TextField
+            label="Reason"
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            multiline
+            minRows={2}
+            helperText={`${reason.trim().length} / 20 characters minimum`}
+          />
+          <Button variant="contained" onClick={() => void submit()} disabled={busy}>
+            {busy ? 'Filing…' : 'File refund'}
+          </Button>
+        </section>
+      </div>
     </div>
   );
 }

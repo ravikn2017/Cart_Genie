@@ -1,3 +1,10 @@
+"""Keep each customer's chat in memory for the next turn.
+
+`app/main.py` calls `get` before the graph, `save` after a signed-in turn, and
+`end` when the UI closes the chat. The store lives in this process. A restart
+clears every session.
+"""
+
 from dataclasses import dataclass, field
 from time import time
 from typing import Any
@@ -26,17 +33,22 @@ class Session:
     pending_refund: dict[str, Any] | None = None
 
 
+# Keyed by customer id and session id together, so a guessed session id
+# cannot open another customer's chat.
 _sessions: dict[tuple[str, str], Session] = {}
 
 
+# Customer id comes first so the pair is unique even when two customers reuse a session id.
 def _key(session_id: str, customer_id: str) -> tuple[str, str]:
     return (customer_id, session_id)
 
 
+# Idle longer than SESSION_IDLE_SECONDS (default 30 minutes) starts a fresh chat.
 def _expired(session: Session, now: float) -> bool:
     return (now - session.last_seen) > session_idle_seconds()
 
 
+# Called before each chat turn. Returns a copy so the turn cannot change the stored session.
 def get(session_id: str, customer_id: str) -> Session:
     if not session_id or not customer_id:
         return Session()
@@ -69,6 +81,7 @@ def get(session_id: str, customer_id: str) -> Session:
     )
 
 
+# Called after a signed-in turn. Replaces the whole session and refreshes last_seen.
 def save(
     session_id: str,
     customer_id: str,
@@ -111,16 +124,19 @@ def save(
     )
 
 
+# Called by POST /chat/end. The next chat with this id starts empty.
 def end(session_id: str, customer_id: str) -> None:
     if not session_id or not customer_id:
         return
     _sessions.pop(_key(session_id, customer_id), None)
 
 
+# Called by tests so one test does not see another test's chat.
 def reset() -> None:
     _sessions.clear()
 
 
+# Store only the text and the role. Extra message fields from the graph are dropped.
 def _copy_messages(messages: list[AnyMessage]) -> list[AnyMessage]:
     copied: list[AnyMessage] = []
     for message in messages:

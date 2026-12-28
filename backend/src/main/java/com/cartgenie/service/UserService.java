@@ -14,6 +14,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/** Lets admins list users and change their roles. */
 @Service
 public class UserService {
 
@@ -27,6 +28,12 @@ public class UserService {
         this.currentUser = currentUser;
     }
 
+    /**
+     * Returns every user, sorted by email.
+     *
+     * @return all users
+     * @throws ForbiddenException if the caller is not an admin
+     */
     @Transactional(readOnly = true)
     public List<UserResponse> list() {
         requireAdmin();
@@ -35,6 +42,17 @@ public class UserService {
                 .toList();
     }
 
+    /**
+     * Changes another user's role and writes an audit row. The new role applies when that user next
+     * logs in or refreshes their token.
+     *
+     * @param userId user to change
+     * @param request new role
+     * @return the updated user
+     * @throws ForbiddenException if the caller is not an admin, or tries to change their own role
+     * @throws NotFoundException if the user does not exist
+     * @throws BadRequestException if the new role is AGENT or is the same as the current one
+     */
     @Transactional
     public UserResponse changeRole(UUID userId, ChangeRoleRequest request) {
         User actor = requireAdmin();
@@ -44,6 +62,7 @@ public class UserService {
         User target = userRepository.findById(userId)
                 .orElseThrow(() -> new NotFoundException("User not found"));
         Role nextRole = request.role();
+        // AGENT belongs only on tokens signed by the assistant. No stored user should have it.
         if (nextRole == Role.AGENT) {
             throw new BadRequestException("AGENT is not a shop role");
         }

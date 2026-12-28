@@ -32,6 +32,13 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/**
+ * Files, approves, rejects and lists refund requests.
+ *
+ * <p>A staff refund is approved at once and ignores the refund policy. A refund from the shopping
+ * assistant must pass the policy, then is either approved automatically or waits for staff. An
+ * order can be refunded only once, even when the refund was partial.
+ */
 @Service
 public class RefundRequestService {
 
@@ -70,6 +77,12 @@ public class RefundRequestService {
         this.currentUser = currentUser;
     }
 
+    /**
+     * Returns every refund request, newest first.
+     *
+     * @return all refund requests
+     * @throws ForbiddenException if the caller is not staff
+     */
     @Transactional(readOnly = true)
     public List<RefundRequestResponse> list() {
         requireStaff();
@@ -78,6 +91,23 @@ public class RefundRequestService {
                 .toList();
     }
 
+    /**
+     * Files a refund for a paid order. For staff the money moves in this call. An agent request
+     * follows the policy, so it may be left waiting for approval.
+     *
+     * @param orderId order to refund
+     * @param request reason, plus a line and amount for a partial refund
+     * @return the saved request
+     * @throws BadRequestException if the reason, line or amount is invalid, or the policy refuses
+     *     it
+     * @throws NotFoundException if the order or line does not exist, or an agent asks for another
+     *     customer's order
+     * @throws ForbiddenException if the caller is neither staff nor the agent
+     * @throws InvalidOrderStateException if the order is not paid or was already refunded, or an
+     *     agent files while another request is waiting
+     * @throws com.cartgenie.exception.InsufficientBalanceException if platform cash does not hold
+     *     enough
+     */
     @Transactional
     public RefundRequestResponse file(UUID orderId, CreateRefundRequest request) {
         if (actingRole() == Role.AGENT) {
@@ -112,6 +142,7 @@ public class RefundRequestService {
         row.setOrderItem(line);
         row.setAmountCents(amount);
         row.setReason(reason);
+        // Staff requests need no second approval, so the same person requests and decides.
         row.setStatus(RefundRequestStatus.APPROVED);
         row.setRequestedBy(actor);
         row.setRequestedByRole(role);
@@ -132,6 +163,7 @@ public class RefundRequestService {
         return toResponse(row);
     }
 
+    /** Files a refund for the customer named on the AGENT token, following the refund policy. */
     private RefundRequestResponse fileForAgent(UUID orderId, CreateRefundRequest request) {
         User customer = currentUser.requireUser();
         if (actingRole() != Role.AGENT) {
@@ -140,6 +172,7 @@ public class RefundRequestService {
         String reason = requireReason(request);
         boolean partial = isPartial(request);
         Order order = lockOrder(orderId);
+        // The agent may act only for its own customer. Other orders look as if they do not exist.
         if (!order.getUser().getId().equals(customer.getId())) {
             throw new NotFoundException("Order not found");
         }
@@ -155,6 +188,8 @@ public class RefundRequestService {
 
         OrderItem line = null;
         long amount;
+        // What the policy percentages are measured against: the line for a partial refund, or the
+        // whole order for a full one.
         long itemValue;
         if (partial) {
             line = orderItemRepository.findByIdAndOrderId(request.orderItemId(), order.getId())
@@ -184,11 +219,14 @@ public class RefundRequestService {
         row.setOrderItem(line);
         row.setAmountCents(amount);
         row.setReason(reason);
+        // The token carries the customer's identity, so the role is what shows that the agent filed
+        // it.
         row.setRequestedBy(customer);
         row.setRequestedByRole(Role.AGENT);
         row.setOnBehalfOf(customer);
         row.setCreatedAt(now);
         if (autoApproved) {
+            // No person decided this, so decidedBy stays null. A database check requires that.
             row.setStatus(RefundRequestStatus.AUTO_APPROVED);
             row.setDecidedAt(now);
             row = refundRequestRepository.save(row);
@@ -216,6 +254,19 @@ public class RefundRequestService {
         return toResponse(row);
     }
 
+    /**
+     * Approves a waiting request and returns the money. The refund policy is not checked again.
+     *
+     * @param requestId refund request id
+     * @return the approved request
+     * @throws ForbiddenException if the caller is not staff
+     * @throws NotFoundException if the request does not exist
+     * @throws InvalidOrderStateException if the request is not waiting or the order is no longer
+     *     paid
+     * @throws BadRequestException if the stored amount no longer fits the order or line
+     * @throws com.cartgenie.exception.InsufficientBalanceException if platform cash does not hold
+     *     enough
+     */
     @Transactional
     public RefundRequestResponse approve(UUID requestId) {
         User actor = requireStaff();
@@ -252,6 +303,15 @@ public class RefundRequestService {
         return toResponse(row);
     }
 
+    /**
+     * Rejects a waiting request. No money moves, and a new request can be filed for the order.
+     *
+     * @param requestId refund request id
+     * @return the rejected request
+     * @throws ForbiddenException if the caller is not staff
+     * @throws NotFoundException if the request does not exist
+     * @throws InvalidOrderStateException if the request is not waiting
+     */
     @Transactional
     public RefundRequestResponse reject(UUID requestId) {
         User actor = requireStaff();
@@ -312,6 +372,10 @@ public class RefundRequestService {
         }
     }
 
+    /**
+     * Moves the money and closes the order. A full refund ({@code line} is null) also returns the
+     * stock. In a partial refund the customer keeps the item, so stock does not change.
+     */
     private void applyRefund(Order order, OrderItem line, long amount) {
         Account customer = accountRepository.findByUserId(order.getUser().getId())
                 .orElseThrow(() -> new NotFoundException("Account not found"));
@@ -333,6 +397,7 @@ public class RefundRequestService {
         if (request == null || request.reason() == null || request.reason().isBlank()) {
             throw new BadRequestException("Reason is required");
         }
+        // Checked again after trimming, because field validation also counts surrounding spaces.
         String reason = request.reason().trim();
         if (reason.length() < MIN_REASON_LENGTH) {
             throw new BadRequestException("Reason must be at least 20 characters");
@@ -343,6 +408,10 @@ public class RefundRequestService {
         return reason;
     }
 
+    /**
+     * A partial refund needs both a line and an amount. Sending only one is refused, so a mistake
+     * cannot turn into a full refund.
+     */
     private boolean isPartial(CreateRefundRequest request) {
         boolean hasItem = request.orderItemId() != null;
         boolean hasAmount = request.amountCents() != null;
@@ -359,6 +428,7 @@ public class RefundRequestService {
 
     private void restoreStock(Order order) {
         List<OrderItem> lines = orderItemRepository.findByOrderId(order.getId());
+        // Same lock order as placing an order, so the two cannot deadlock.
         List<UUID> ids = lines.stream()
                 .map(line -> line.getInventoryItem().getId())
                 .sorted()

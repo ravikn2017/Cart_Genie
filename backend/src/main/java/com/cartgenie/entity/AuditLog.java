@@ -15,6 +15,7 @@ import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.UUID;
 
+/** One line of the audit trail. A database trigger blocks updates and deletes. */
 @Entity
 @Table(name = "audit_logs")
 public class AuditLog {
@@ -23,10 +24,14 @@ public class AuditLog {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
+    /** User who did the action. The column is nullable. */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "actor_user_id")
     private User actor;
 
+    /**
+     * Role the actor had at the time. It is copied here because the user's role can change later.
+     */
     @Enumerated(EnumType.STRING)
     @Column(name = "actor_role", nullable = false, length = 32)
     private Role actorRole;
@@ -37,6 +42,7 @@ public class AuditLog {
     @Column(name = "entity_type", nullable = false, length = 64)
     private String entityType;
 
+    /** Id of the affected row. There is no foreign key, because the row may be deleted later. */
     @Column(name = "entity_id")
     private UUID entityId;
 

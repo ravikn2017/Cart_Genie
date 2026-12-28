@@ -18,6 +18,7 @@ import com.cartgenie.entity.LedgerReason;
 import com.cartgenie.entity.Role;
 import com.cartgenie.entity.User;
 import com.cartgenie.exception.BadRequestException;
+import com.cartgenie.exception.ForbiddenException;
 import com.cartgenie.exception.InsufficientBalanceException;
 import com.cartgenie.repository.AccountRepository;
 import com.cartgenie.repository.LedgerEntryRepository;
@@ -136,6 +137,12 @@ class AccountServiceTest {
         verify(auditService, never()).record(any(), any(), any(), any(), any(), any());
         assertEquals(50_000, customer.getBalanceCents());
         assertEquals(100_000, openingFloat.getBalanceCents());
+    }
+
+    @Test
+    void listLedgerRejectsACustomer() {
+        assertThrows(ForbiddenException.class, () -> accountService.listLedger());
+        verify(ledgerEntryRepository, never()).findAllFetchedOrderByCreatedAtDesc();
     }
 
     private User user() {

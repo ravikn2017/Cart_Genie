@@ -20,6 +20,7 @@ import java.util.UUID;
         uniqueConstraints = @UniqueConstraint(
                 name = "product_review_likes_review_user_unique",
                 columnNames = {"review_id", "user_id"}
+        /** One user's like on a review. The database deletes likes together with their review. */
         )
 )
 public class ProductReviewLike {

@@ -3,6 +3,12 @@ package com.cartgenie.dto;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 
+/**
+ * Login details.
+ *
+ * @param email registered email, in any case
+ * @param password raw password
+ */
 public record LoginRequest(
         @NotBlank(message = "Email is required")
         @Email(message = "Email is invalid")

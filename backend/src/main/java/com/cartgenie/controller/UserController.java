@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+/** Admin endpoints for listing users and changing their roles. */
 @RestController
 @RequestMapping("/api/v1/users")
 @Tag(name = "Users")
@@ -27,6 +28,11 @@ public class UserController {
         this.userService = userService;
     }
 
+    /**
+     * Returns every user.
+     *
+     * @return all users, sorted by email
+     */
     @GetMapping
     @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "List users. Admin only")
@@ -34,6 +40,17 @@ public class UserController {
         return userService.list();
     }
 
+    /**
+     * Changes another user's role.
+     *
+     * @param id user id
+     * @param request new role
+     * @return the updated user
+     * @throws com.cartgenie.exception.ForbiddenException if the caller tries to change their own
+     *     role
+     * @throws com.cartgenie.exception.NotFoundException if the user does not exist
+     * @throws com.cartgenie.exception.BadRequestException if the new role is AGENT or is unchanged
+     */
     @PatchMapping("/{id}/role")
     @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Change another user's role. An admin cannot change their own role")

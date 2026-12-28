@@ -6,6 +6,13 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.util.UUID;
 
+/**
+ * Request to review a product.
+ *
+ * @param inventoryId product id
+ * @param rating whole number from 1 to 5
+ * @param comment optional text
+ */
 public record CreateProductReviewRequest(
         @NotNull(message = "Inventory item is required")
         UUID inventoryId,

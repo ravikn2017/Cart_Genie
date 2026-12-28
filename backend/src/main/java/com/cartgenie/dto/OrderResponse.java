@@ -7,6 +7,17 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+/**
+ * An order with its lines.
+ *
+ * @param id order id
+ * @param userId customer who placed it
+ * @param status current status
+ * @param totalCents order total in cents
+ * @param refundedCents amount returned so far in cents
+ * @param createdAt when it was placed
+ * @param items order lines
+ */
 public record OrderResponse(
         UUID id,
         UUID userId,
@@ -17,6 +28,13 @@ public record OrderResponse(
         List<OrderItemResponse> items
 ) {
 
+    /**
+     * Builds the response from an order and its lines.
+     *
+     * @param order order to convert
+     * @param items lines of that order
+     * @return the response
+     */
     public static OrderResponse from(Order order, List<OrderItem> items) {
         List<OrderItemResponse> lines = items.stream()
                 .map(item -> new OrderItemResponse(

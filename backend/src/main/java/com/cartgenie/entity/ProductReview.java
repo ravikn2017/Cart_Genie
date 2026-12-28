@@ -20,6 +20,9 @@ import java.util.UUID;
         uniqueConstraints = @UniqueConstraint(
                 name = "product_reviews_user_inventory_unique",
                 columnNames = {"user_id", "inventory_id"}
+        /**
+         * A user's rating of a product, with an optional comment. A user can review a product once.
+         */
         )
 )
 public class ProductReview {

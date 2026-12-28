@@ -11,6 +11,7 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import java.util.UUID;
 
+/** One product line of an order. */
 @Entity
 @Table(name = "order_items")
 public class OrderItem {
@@ -30,6 +31,9 @@ public class OrderItem {
     @Column(nullable = false)
     private int quantity;
 
+    /**
+     * Price of one unit when the order was placed. Later catalog price changes do not affect it.
+     */
     @Column(name = "unit_price_cents", nullable = false)
     private long unitPriceCents;
 

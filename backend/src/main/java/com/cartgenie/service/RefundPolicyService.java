@@ -15,6 +15,10 @@ import java.time.temporal.ChronoUnit;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/**
+ * Reads and changes the refund policy, and applies it to refunds filed by the shopping assistant.
+ * Staff refunds do not use these rules.
+ */
 @Service
 public class RefundPolicyService {
 
@@ -28,11 +32,24 @@ public class RefundPolicyService {
         this.currentUser = currentUser;
     }
 
+    /**
+     * Returns the terms anyone can read, without the auto-refund limit.
+     *
+     * @return the public terms
+     * @throws IllegalStateException if the policy row was not seeded
+     */
     @Transactional(readOnly = true)
     public PublicRefundPolicyResponse getPublicTerms() {
         return PublicRefundPolicyResponse.from(load());
     }
 
+    /**
+     * Returns the full policy to staff.
+     *
+     * @return the policy
+     * @throws ForbiddenException if the caller is not staff
+     * @throws IllegalStateException if the policy row was not seeded
+     */
     @Transactional(readOnly = true)
     public RefundPolicyResponse getForStaff() {
         Role role = currentUser.requireDetails().getRole();
@@ -42,6 +59,13 @@ public class RefundPolicyService {
         return RefundPolicyResponse.from(load());
     }
 
+    /**
+     * Returns the full policy to the assistant.
+     *
+     * @return the policy
+     * @throws ForbiddenException if the caller does not hold an AGENT token
+     * @throws IllegalStateException if the policy row was not seeded
+     */
     @Transactional(readOnly = true)
     public RefundPolicyResponse getForAgent() {
         if (currentUser.requireDetails().getRole() != Role.AGENT) {
@@ -50,6 +74,16 @@ public class RefundPolicyService {
         return RefundPolicyResponse.from(load());
     }
 
+    /**
+     * Changes the fields that are present in the request and keeps the rest. The ranges are checked
+     * here as well as on the request, so direct service calls are covered too.
+     *
+     * @param request fields to change
+     * @return the updated policy
+     * @throws ForbiddenException if the caller is not an admin
+     * @throws BadRequestException if no field is given or a value is out of range
+     * @throws IllegalStateException if the policy row was not seeded
+     */
     @Transactional
     public RefundPolicyResponse update(UpdateRefundPolicyRequest request) {
         requireAdmin();
@@ -100,6 +134,17 @@ public class RefundPolicyService {
         return RefundPolicyResponse.from(refundPolicyRepository.save(policy));
     }
 
+    /**
+     * Checks an agent refund against the refund window. A partial refund must also be allowed by
+     * the policy and stay within its percent cap.
+     *
+     * @param orderCreatedAt when the order was placed
+     * @param partial true for a partial refund of one line
+     * @param lineTotalCents value of the line in cents. Not used for a full refund
+     * @param amountCents amount to refund in cents
+     * @throws BadRequestException if the policy does not allow the refund
+     * @throws IllegalStateException if the policy row was not seeded
+     */
     @Transactional(readOnly = true)
     public void assertAgentRefundAllowed(
             Instant orderCreatedAt,
@@ -115,6 +160,7 @@ public class RefundPolicyService {
         if (Instant.now().isAfter(windowEnds)) {
             throw new BadRequestException("Order is outside the refund window");
         }
+        // A full refund only has to be inside the window.
         if (!partial) {
             return;
         }
@@ -123,6 +169,7 @@ public class RefundPolicyService {
         }
         long maxPartialCents;
         try {
+            // Integer division rounds the cap down to a whole cent.
             maxPartialCents = Math.multiplyExact(lineTotalCents, policy.getMaxPartialPercent()) / 100;
         } catch (ArithmeticException ex) {
             throw new BadRequestException("Line total is too large");
@@ -133,14 +180,26 @@ public class RefundPolicyService {
     }
 
     /**
-     * True when the refund amount is at or under the admin percent of that item's value.
-     * A full order refund uses the order total as the item value. Zero percent never auto-approves.
+     * Returns the current auto-refund limit, so it can be noted in the audit log.
+     *
+     * @return the limit as a percent of the item value
+     * @throws IllegalStateException if the policy row was not seeded
      */
     @Transactional(readOnly = true)
     public int currentAutoRefundLimitPercent() {
         return load().getAutoRefundLimitPercent();
     }
 
+    /**
+     * Tells whether a refund is small enough to approve without staff. It must be at or under the
+     * policy's percent of the item value. A zero percent never approves automatically.
+     *
+     * @param itemValueCents line total, or the order total for a full refund, in cents
+     * @param amountCents amount to refund in cents
+     * @return true when the refund can be approved automatically
+     * @throws BadRequestException if the amounts are too large to compare
+     * @throws IllegalStateException if the policy row was not seeded
+     */
     @Transactional(readOnly = true)
     public boolean withinAutoRefundLimit(long itemValueCents, long amountCents) {
         if (itemValueCents <= 0 || amountCents <= 0) {
@@ -151,6 +210,7 @@ public class RefundPolicyService {
             return false;
         }
         try {
+            // Multiply both sides instead of dividing, so rounding cannot affect the result.
             long amountScaled = Math.multiplyExact(amountCents, 100L);
             long limitScaled = Math.multiplyExact(itemValueCents, percent);
             return amountScaled <= limitScaled;

@@ -15,6 +15,12 @@ import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.UUID;
 
+/**
+ * A request to refund an order, or part of one order line.
+ *
+ * <p>The database allows one request per order that is not rejected, so an order is refunded at
+ * most once.
+ */
 @Entity
 @Table(name = "refund_requests")
 public class RefundRequest {
@@ -27,6 +33,7 @@ public class RefundRequest {
     @JoinColumn(name = "order_id", nullable = false)
     private Order order;
 
+    /** Refunded line of a partial refund. Null means the whole order. */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "order_item_id")
     private OrderItem orderItem;
@@ -45,14 +52,20 @@ public class RefundRequest {
     @JoinColumn(name = "requested_by_user_id", nullable = false)
     private User requestedBy;
 
+    /** Role the requester acted in. This is AGENT when the assistant filed for the customer. */
     @Enumerated(EnumType.STRING)
     @Column(name = "requested_by_role", nullable = false, length = 32)
     private Role requestedByRole;
 
+    /** Customer the assistant filed for. Null for staff requests. */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "on_behalf_of_user_id")
     private User onBehalfOf;
 
+    /**
+     * Staff member who approved or rejected. Null while waiting, and null for an automatic
+     * approval.
+     */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "decided_by_user_id")
     private User decidedBy;

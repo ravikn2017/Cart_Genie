@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+/** Endpoints for product reviews and their likes. */
 @RestController
 @Tag(name = "Product reviews")
 public class ProductReviewController {
@@ -31,6 +32,14 @@ public class ProductReviewController {
         this.productReviewService = productReviewService;
     }
 
+    /**
+     * Adds the caller's review of a product.
+     *
+     * @param request product, rating and optional comment
+     * @return the new review, with status 201
+     * @throws com.cartgenie.exception.NotFoundException if the product does not exist
+     * @throws com.cartgenie.exception.DuplicateReviewException if the caller already reviewed it
+     */
     @PostMapping("/api/v1/product-reviews")
     @PreAuthorize("hasRole('CUSTOMER')")
     @Operation(summary = "Write one review per customer per product")
@@ -38,6 +47,13 @@ public class ProductReviewController {
         return ResponseEntity.status(HttpStatus.CREATED).body(productReviewService.create(request));
     }
 
+    /**
+     * Returns the reviews of a product. Public.
+     *
+     * @param id product id
+     * @return the reviews, newest first
+     * @throws com.cartgenie.exception.NotFoundException if the product does not exist
+     */
     @GetMapping("/api/v1/inventory/{id}/product-reviews")
     @SecurityRequirements
     @Operation(summary = "List reviews for a product")
@@ -45,6 +61,13 @@ public class ProductReviewController {
         return productReviewService.listForInventory(id);
     }
 
+    /**
+     * Likes a review. Liking it again changes nothing.
+     *
+     * @param id review id
+     * @return the review with its current like count
+     * @throws com.cartgenie.exception.NotFoundException if the review does not exist
+     */
     @PostMapping("/api/v1/product-reviews/{id}/likes")
     @PreAuthorize("hasRole('CUSTOMER')")
     @Operation(summary = "Like a review. Customer only")
@@ -52,6 +75,12 @@ public class ProductReviewController {
         return productReviewService.like(id);
     }
 
+    /**
+     * Removes the caller's like, if there is one.
+     *
+     * @param id review id
+     * @throws com.cartgenie.exception.NotFoundException if the review does not exist
+     */
     @DeleteMapping("/api/v1/product-reviews/{id}/likes")
     @PreAuthorize("hasRole('CUSTOMER')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -60,6 +89,13 @@ public class ProductReviewController {
         productReviewService.unlike(id);
     }
 
+    /**
+     * Deletes a review and its likes. Admin only.
+     *
+     * @param id review id
+     * @return an empty response with status 204
+     * @throws com.cartgenie.exception.NotFoundException if the review does not exist
+     */
     @DeleteMapping("/api/v1/product-reviews/{id}")
     @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Delete a review. Admin only")

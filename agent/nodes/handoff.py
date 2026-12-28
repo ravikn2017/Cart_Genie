@@ -1,3 +1,10 @@
+"""End the chat with a support number when the assistant cannot finish.
+
+The graph runs this when the customer asks for a person, the request is out of
+scope, a refund stalls, or the same failure repeats. The next message in this
+visit repeats the handoff instead of starting a new shop turn.
+"""
+
 import re
 
 from langchain_core.messages import AIMessage
@@ -11,6 +18,7 @@ from config import (
 from refund.checks import latest_human_text
 from state.agent_state import AgentState
 
+# Strip phone numbers from the summary so a review cannot put a different number in the handoff.
 PHONE_PATTERN = re.compile(r"\+?\d[\d\s().-]{6,}\d|1-900-[A-Z0-9-]+", re.IGNORECASE)
 
 TRIED_BY_REASON = {
@@ -25,6 +33,7 @@ TRIED_BY_REASON = {
 }
 
 
+# Graph node. Writes the support sentence and marks the visit as handed off.
 def handoff(state: AgentState) -> dict:
     reason = state.get("handoff_reason") or _reason(state)
     summary = _customer_need(state)
@@ -46,6 +55,7 @@ def handoff(state: AgentState) -> dict:
     }
 
 
+# Same order as route_after_assistant, so the reason matches why the graph came here.
 def _reason(state: AgentState) -> str:
     if state.get("asked_for_person"):
         return "asked_for_person"
@@ -66,6 +76,7 @@ def _reason(state: AgentState) -> str:
     return "handoff"
 
 
+# A later message in a handed-off visit reuses the saved summary when it is still usable.
 def _customer_need(state: AgentState) -> str:
     if state.get("handed_off"):
         saved = _safe_summary(str(state.get("need_summary") or ""))
@@ -74,6 +85,7 @@ def _customer_need(state: AgentState) -> str:
     return _safe_summary(latest_human_text(state))
 
 
+# Drop phone numbers, collapse spaces, and keep the summary short.
 def _safe_summary(summary: str) -> str:
     cleaned = PHONE_PATTERN.sub("", summary)
     cleaned = " ".join(cleaned.split()).strip(" .")

@@ -1,3 +1,9 @@
+"""Ask the model for a reply, then update the refund draft and the handoff counters.
+
+The graph runs this after shop data is loaded. A load failure skips the model.
+The router after this node decides whether to file a refund, hand off, or stop.
+"""
+
 import json
 import re
 
@@ -119,6 +125,7 @@ class AssistantTurn(BaseModel):
     refund_confirmed: bool = False
 
 
+# Graph node. Calls the model, then applies refund rules the model is not allowed to skip.
 def assistant(state: AgentState) -> dict:
     if state.get("load_error"):
         return _load_error_turn(state)
@@ -140,6 +147,7 @@ def assistant(state: AgentState) -> dict:
         refund_turn = False
     draft = None if cancelled else merge_proposal(state.get("refund_draft"), incoming)
     if refund_turn:
+        # A refund follow-up is not an unresolved shop question.
         unresolved = int(state.get("unresolved_turns") or 0)
         parsed_for_refund = parsed.model_copy(update={"refund_proposal": draft, "out_of_scope": False})
     else:
@@ -185,6 +193,7 @@ def assistant(state: AgentState) -> dict:
     }
 
 
+# Counts turns that ask for the same missing refund fact. After the limit, offer a person.
 def _stall_update(
     state: AgentState,
     refund_turn: bool,
@@ -210,6 +219,7 @@ def _stall_update(
         stall = 0
     limit = refund_follow_up_limit(state)
     offer = bool(missing) and stall >= limit
+    # One extra turn after the offer. If the fact is still missing, hand off.
     handoff = bool(missing) and stall > limit
     result = {
         "refund_missing_fact": missing,
@@ -221,6 +231,7 @@ def _stall_update(
     return result
 
 
+# Decides whether this turn restates a refund, asks for a missing fact, or is ready to file.
 def _refund_turn(state: AgentState, parsed: AssistantTurn) -> dict:
     pending = normalize_proposal(state.get("pending_refund"))
     proposal = normalize_proposal(parsed.refund_proposal)
@@ -230,6 +241,7 @@ def _refund_turn(state: AgentState, parsed: AssistantTurn) -> dict:
         "refund_proposal": pending or proposal,
     }
 
+    # File only after a restatement on an earlier turn and a confirmation on this one.
     if pending and customer_confirmed_later(working):
         working["refund_proposal"] = pending
         error = validate_refund_facts(working)
@@ -274,6 +286,7 @@ def _refund_turn(state: AgentState, parsed: AssistantTurn) -> dict:
             refund_handoff=error == UNSUPPORTED_SEVERAL_PARTIALS,
         )
     if error:
+        # Missing facts stay as the model's question. The checklist continues next turn.
         return {
             "reply": parsed.reply,
             "refund_proposal": proposal,
@@ -295,6 +308,7 @@ def _refund_turn(state: AgentState, parsed: AssistantTurn) -> dict:
     }
 
 
+# Follow-up questions are soft. A bad order, unsupported return, or policy miss is hard.
 def _is_hard_refund_failure(error: str) -> bool:
     follow_ups = (
         "Which order should I refund?",
@@ -305,6 +319,7 @@ def _is_hard_refund_failure(error: str) -> bool:
     return error not in follow_ups
 
 
+# Shared refund-error shape. Several partials set refund_handoff so the router sends a person.
 def _refund_reply(
     reply: str,
     *,
@@ -323,6 +338,7 @@ def _refund_reply(
     }
 
 
+# Used when shop data failed to load. The model is not called. The load-error count goes up.
 def _load_error_turn(state: AgentState) -> dict:
     return {
         "messages": [AIMessage(content=LOAD_ERROR_REPLY)],
@@ -349,6 +365,7 @@ def _load_error_turn(state: AgentState) -> dict:
     }
 
 
+# Replaces order, line, and product ids with names. Any leftover UUID becomes "that item".
 def customer_facing_reply(reply: str, state: AgentState) -> str:
     text = str(reply or "")
     labels = _customer_id_labels(state)
@@ -357,6 +374,7 @@ def customer_facing_reply(reply: str, state: AgentState) -> str:
     return UUID_PATTERN.sub("that item", text)
 
 
+# Builds the id-to-name map used to hide UUIDs from the customer.
 def _customer_id_labels(state: AgentState) -> dict[str, str]:
     labels: dict[str, str] = {}
     orders = [order for order in (state.get("orders") or []) if isinstance(order, dict)]
@@ -383,6 +401,7 @@ def _customer_id_labels(state: AgentState) -> dict[str, str]:
     return labels
 
 
+# Names an order by its items, for example "2 mugs and a lamp".
 def _order_item_label(order: dict) -> str:
     names: list[str] = []
     for line in order.get("items") or []:
@@ -400,6 +419,7 @@ def _order_item_label(order: dict) -> str:
     return ", ".join(names[:-1]) + " and " + names[-1]
 
 
+# Adds the date only when two orders would otherwise have the same item names.
 def _order_customer_label(order: dict, *, dated: bool) -> str:
     label = f"the {_order_item_label(order)} order"
     created = str(order.get("createdAt") or "")[:10]
@@ -408,6 +428,7 @@ def _order_customer_label(order: dict, *, dated: bool) -> str:
     return label
 
 
+# Saved on the turn so the flight record can show what the model was given.
 def _model_context(prompt: str, recent: list) -> str:
     parts = [prompt]
     for message in recent:
@@ -416,6 +437,7 @@ def _model_context(prompt: str, recent: list) -> str:
     return "\n\n".join(parts)
 
 
+# Sends only the latest MAX_MODEL_MESSAGES so a long visit does not grow the prompt forever.
 def recent_messages(state: AgentState) -> list:
     messages = list(state.get("messages") or [])
     if len(messages) <= MAX_MODEL_MESSAGES:
@@ -423,6 +445,7 @@ def recent_messages(state: AgentState) -> list:
     return messages[-MAX_MODEL_MESSAGES:]
 
 
+# Builds the system prompt from the rules plus the shop data loaded for this turn.
 def build_system_prompt(state: AgentState) -> str:
     catalog = state.get("catalog") or []
     reviews = state.get("reviews") or {}
