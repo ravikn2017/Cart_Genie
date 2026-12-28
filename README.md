@@ -2,7 +2,7 @@
 
 CartGenie is a local shop with a Spring Boot API, a React storefront, and a Python shopping assistant. The shop can run without the assistant. Catalog, cart, wallet, and pay stay on the Java API. If the agent is down, only Shop Assistant fails.
 
-As of 27 Dec 2026 the shop covers auth, catalog, cart, orders, dummy pay and refund, reviews, wallet top-up, refund policy, and audit logs. The assistant answers from live Java data, keeps one visit of chat in memory, hands off to a support number when the chat cannot finish, and can file a **fake** refund after the customer confirms. Each signed-in chat turn is saved as a flight record that an admin can open. Real refund writes over MCP are not in this build.
+As of 27 Dec 2026 the shop covers auth, catalog, cart, orders, dummy pay and refund, reviews, wallet top-up, refund policy, and audit logs. The assistant answers from live Java data, keeps one visit of chat in memory, hands off to a support number when the chat cannot finish, and can file a confirmed refund through MCP. Java files that refund. With `autoRefundLimitPercent` at 0, a valid agent refund waits for a manager. Each signed-in chat turn is saved as a flight record that an admin can open.
 
 Requires Java 17, Maven, Docker, Node.js, and Python 3.
 
@@ -29,13 +29,14 @@ flowchart LR
   Browser -->|"/api via Vite proxy"| API
   Browser -->|"POST /chat with customer JWT"| Agent
   Agent -->|"catalog, reviews, orders, refund terms"| API
+  Agent -->|"mcp-refund child, AGENT JWT"| API
   Agent -->|"POST /api/v1/agent-turns with recorder key"| API
   Agent --> LLM
   Agent --> LF
   API --> DB
 ```
 
-The React shop never talks to Postgres. The agent never writes shop money. Java stays the authority for accounts, orders, refunds, roles, and saved flight records.
+The React shop never talks to Postgres. The agent never writes shop money itself. A confirmed refund goes through `mcp-refund` to Java. Java stays the authority for accounts, orders, refunds, roles, and saved flight records.
 
 ## Roles
 
@@ -44,7 +45,7 @@ The React shop never talks to Postgres. The agent never writes shop money. Java 
 | Guest | Home, Returns, Terms, Login, Register | Browse public catalog and refund terms |
 | `CUSTOMER` | Catalog, cart, checkout, orders, wallet, assistant | Buy, pay, review, add dummy funds, chat |
 | `STORE_MANAGER` | Inventory, Refunds | Change stock, file and decide staff refunds |
-| `ADMIN` | Admin: People, Books, Audit, Turns, Policy | Everything a manager can do, plus users, balances, audit, flight records, and refund policy |
+| `ADMIN` | Admin: People, Accounts, Audit, Turns, Policy | Everything a manager can do, plus users, balances, audit, flight records, and refund policy |
 
 Registration always creates a `CUSTOMER`. A role in the signup body is ignored. Staff inherit customer routes through the role hierarchy. Store managers and admins do not see Shop Assistant.
 
@@ -164,7 +165,7 @@ Admin Policy sets the rules the assistant uses: `autoRefundLimitPercent` (defaul
 
 ## Shopping assistant
 
-Shop Assistant is for signed-in customers only. It calls `POST http://127.0.0.1:8090/chat` with the customer JWT and a session id. It cannot place orders or pay. A confirmed refund in this build is a fake result and does not move money or write a Java refund row.
+Shop Assistant is for signed-in customers only. It calls `POST http://127.0.0.1:8090/chat` with the customer JWT and a session id. It cannot place orders or pay. A confirmed refund is filed by Java through the `mcp-refund` child process.
 
 ```mermaid
 flowchart TD
@@ -177,7 +178,7 @@ flowchart TD
   Load --> Assistant["assistant: only LLM node"]
   Assistant --> Route{"Code routes the turn"}
   Route -->|person, stall, or stuck| Handoff
-  Route -->|confirmed and checks pass| File["file_refund fake"]
+  Route -->|confirmed and checks pass| File["file_refund via MCP"]
   File --> Explain["explain_result"]
   Route -->|reply or refund checklist| End["Return reply"]
   Explain --> End
@@ -190,19 +191,19 @@ One chat turn:
 2. The door loads prior messages, counters, and any pending refund for that customer and session id.
 3. `load_shop_context` reads catalog, reviews, this customer's orders, and refund terms from Java again.
 4. `assistant` asks `gpt-6-luna` for a structured turn: reply text, flags, and an optional refund proposal. Reasoning effort is `none`.
-5. Code decides whether to reply, hand off, or file a fake refund. The model does not call Java.
+5. Code decides whether to reply, hand off, or file a refund through MCP. The model does not call Java.
 
 Conversation memory lasts for one visit and expires after 30 minutes idle (`SESSION_IDLE_SECONDS`, default `1800`). `POST /chat/end` drops the visit. An agent restart clears memory. CORS allows `http://localhost:5174` and `http://127.0.0.1:5174`.
 
-Hand off when the customer asks for a person, the ask is out of scope, the same need is unresolved after 3 assistant replies, frustration is flagged twice in a row, or shop data fails to load twice. During an active refund, out of scope, unresolved, and frustration do not hand off. Asking for a person, a repeated load error, or a stalled missing refund fact still can. The handoff text is filled by code with the need summary, what was tried, `SUPPORT_PHONE` (default `1-800-555-0199`), and the session id. After a handoff, later messages in that visit repeat the number and session id, and the model is not called again.
+Hand off when the customer asks for a person, the ask is out of scope, the same need is unresolved after 3 assistant replies, frustration is flagged twice in a row, or shop data fails to load twice. During an active refund, out of scope, unresolved, and frustration do not hand off. Asking for a person, a repeated load error, or a stalled missing refund fact still can. The handoff text is filled by code with the customer's own words, what was tried, `SUPPORT_PHONE` (default `1-800-555-0199`), and the session id. After a handoff, later messages in that visit repeat the number and session id, and the model is not called again.
 
-### Fake refund path
+### Refund path
 
 A refund-terms question ends at the reply. A refund request turns on refund mode until the refund is filed or cancelled. When the order, product, full return or partial amount, and reason are known, the assistant restates them and waits for the customer to confirm on a later turn.
 
 Code then checks that the order is in this customer's loaded orders, the status is `PAID`, `createdAt` is within `refundWindowDays`, the product is named or the order has one line, the reason is at least 20 characters, and a partial amount is within the line total and `maxPartialPercent`. A failed check becomes a reply.
 
-`file_refund` does not call Java or MCP. At or under `FAKE_AUTO_REFUND_LIMIT_CENTS` (default `2000`) the fake status is `AUTO_APPROVED`. Over that test limit it is `PENDING_APPROVAL`. The `AUTO_APPROVED` sentence says no real money moved. This fake limit is separate from the admin `autoRefundLimitPercent`.
+`file_refund` maps the proposal to the two shapes Java accepts, signs a 5-minute `AGENT` token, and calls `mcp-refund`. Java applies the window, partial cap, and `autoRefundLimitPercent`. Limit 0 sends every valid agent refund to a manager. A whole-order return sends no line and no amount. Returning one item out of several is refused before filing. If Java refuses a second refund, the reply names the items on that order and says an order can have only one refund.
 
 ```mermaid
 sequenceDiagram
@@ -217,8 +218,10 @@ sequenceDiagram
   A-->>C: Restate the refund and wait
   C->>A: yes
   A->>A: validate_proposal
-  A->>A: file_refund fake, no Java write
-  A-->>C: AUTO_APPROVED or PENDING_APPROVAL, no money moved
+  A->>A: sign AGENT JWT, start mcp-refund
+  A->>J: POST refund-requests with AGENT JWT
+  J-->>A: PENDING_APPROVAL or AUTO_APPROVED
+  A-->>C: waiting for a manager, or money returned
 ```
 
 ### Flight record
@@ -244,7 +247,7 @@ sequenceDiagram
   end
 ```
 
-An admin lists and opens saved turns on Admin → Turns. The recorder key can only post a record. It cannot read records, file a refund, or open the audit log.
+An admin lists and opens saved turns on Admin → Turns. The list shows the customer name, email, visit, and question. Turns can be limited to the last 24 hours, the last 48 hours, or one past date, and the list is paged. Opening a turn shows what the customer asked, the reply, the route, and whether shop reads, a refund, or a guardrail happened. Turn, visit, and customer ids stay under Technical ids. The recorder key can only post a record. It cannot read records, file a refund, or open the audit log.
 
 Each `POST /chat` turn is traced in Langfuse when `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` are set. `LANGFUSE_BASE_URL` defaults to `https://cloud.langfuse.com`. Set `LANGFUSE_TRACING_ENABLED=false` to turn tracing off. The graph picture is `docs/shop_graph.png`.
 
@@ -256,10 +259,10 @@ More agent detail is in `agent/README.md`.
 
 | Area | What works today |
 | --- | --- |
-| Shop API | JWT auth, inventory, cart, orders, dummy pay, staff refunds, reviews and likes, ledger, wallet top-up, refund policy, audit logs, agent flight records |
+| Shop API | JWT auth, inventory, cart, orders, dummy pay, staff refunds, agent refunds, reviews and likes, ledger, wallet top-up, refund policy, audit logs, agent flight records |
 | Shop UI | Home, catalog, product, cart, checkout, orders, wallet, returns, terms, inventory, refunds, admin, customer assistant dock |
-| Agent | LangGraph visit memory, live Java reads, handoff, fake confirmed refund, Langfuse tracing, saved flight records |
-| Not in this build | MCP refund server, real assistant refund writes, AGENT token issued by Java, hash-chained audit, multi-agent order and refund subgraphs |
+| Agent | LangGraph visit memory, live Java reads, handoff, MCP refund filing, Langfuse tracing, saved flight records |
+| Not in this build | AGENT token issued by Java, key pair, kill switch, hash-chained audit, multi-agent order and refund subgraphs |
 
 ## API
 
@@ -299,6 +302,7 @@ A missing token is 401. The wrong role is 403. A customer opening another custom
 ### Admin
 
 - `GET /accounts`
+- `GET /accounts/ledger`
 - `GET /audit-logs`
 - `GET /agent-turns` and `GET /agent-turns/{turnId}`
 - `GET /users` and `PATCH /users/{id}/role` (not their own role)

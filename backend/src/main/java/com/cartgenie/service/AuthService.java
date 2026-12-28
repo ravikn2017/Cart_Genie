@@ -30,6 +30,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/** Handles signup, login, token refresh and logout, and creates the local staff users. */
 @Service
 public class AuthService {
 
@@ -68,6 +69,15 @@ public class AuthService {
         this.managerProperties = managerProperties;
     }
 
+    /**
+     * Creates a customer with a funded wallet and signs them in.
+     *
+     * @param request signup details
+     * @return tokens and profile
+     * @throws EmailAlreadyExistsException if the email is taken
+     * @throws com.cartgenie.exception.InsufficientBalanceException if the opening float has run out
+     * @throws IllegalStateException if the opening float account was not seeded
+     */
     @Transactional
     public AuthResponse register(RegisterRequest request) {
         User user = createFundedUser(
@@ -79,6 +89,13 @@ public class AuthService {
         return issueTokens(user);
     }
 
+    /**
+     * Checks the password and issues new tokens. Tokens from other logins stay valid.
+     *
+     * @param request login details
+     * @return tokens and profile
+     * @throws BadCredentialsException if the email or password is wrong
+     */
     @Transactional
     public AuthResponse login(LoginRequest request) {
         String email = normalizeEmail(request.email());
@@ -90,6 +107,15 @@ public class AuthService {
         return issueTokens(user);
     }
 
+    /**
+     * Swaps a refresh token for a new pair. The old token stops working, and the new access token
+     * carries the user's current role.
+     *
+     * @param request refresh token to swap
+     * @return new tokens and profile
+     * @throws InvalidRefreshTokenException if the token is unknown, already used or expired
+     */
+    // Without noRollbackFor, the exception below would undo the delete of an expired token.
     @Transactional(noRollbackFor = InvalidRefreshTokenException.class)
     public AuthResponse refresh(RefreshTokenRequest request) {
         RefreshToken stored = refreshTokenRepository.findByTokenHashForUpdate(jwtService.hashToken(request.refreshToken()))
@@ -102,15 +128,29 @@ public class AuthService {
 
         User user = stored.getUser();
         refreshTokenRepository.delete(stored);
+        // Send the delete now. Hibernate would otherwise insert the new token before deleting the
+        // old one.
         refreshTokenRepository.flush();
         return issueTokens(user);
     }
 
+    /**
+     * Returns the caller's profile, with the role from the access token.
+     *
+     * @return the caller's profile
+     */
     public UserResponse me() {
         CartGenieUserDetails details = currentUser.requireDetails();
         return new UserResponse(details.getId(), details.getUsername(), details.getName(), details.getRole());
     }
 
+    /**
+     * Deletes the given refresh token. The access token keeps working until it expires. An unknown
+     * token is ignored, so logging out twice is safe.
+     *
+     * @param request refresh token to delete
+     * @throws ForbiddenException if the token belongs to another user
+     */
     @Transactional
     public void logout(RefreshTokenRequest request) {
         User actor = currentUser.requireUser();
@@ -125,6 +165,11 @@ public class AuthService {
         refreshTokenRepository.delete(stored);
     }
 
+    /**
+     * Creates the configured admin if the email is not registered.
+     *
+     * @throws IllegalStateException if the admin email or password is not configured
+     */
     @Transactional
     public void ensureLocalAdmin() {
         ensureSeededUser(
@@ -137,6 +182,11 @@ public class AuthService {
         );
     }
 
+    /**
+     * Creates the configured store manager if the email is not registered.
+     *
+     * @throws IllegalStateException if the manager email or password is not configured
+     */
     @Transactional
     public void ensureLocalManager() {
         ensureSeededUser(
@@ -161,6 +211,8 @@ public class AuthService {
         if (email.isBlank() || password == null || password.isBlank()) {
             throw new IllegalStateException(missingMessage);
         }
+        // Runs on every startup. An existing user keeps their password and role, even if the
+        // settings changed.
         if (userRepository.existsByEmailIgnoreCase(email)) {
             return;
         }
@@ -168,6 +220,7 @@ public class AuthService {
         createFundedUser(email, password, name, role);
     }
 
+    /** Creates a user with an account, moves the signup credit into it and writes an audit row. */
     private User createFundedUser(String email, String rawPassword, String name, Role role) {
         if (userRepository.existsByEmailIgnoreCase(email)) {
             throw new EmailAlreadyExistsException();
@@ -184,6 +237,7 @@ public class AuthService {
         account.setKind(AccountKind.CUSTOMER);
         account.setName(name);
         account.setUser(user);
+        // Start at zero and fund with a transfer, so the ledger explains the whole balance.
         account.setBalanceCents(0);
         account = accountRepository.save(account);
 

@@ -17,6 +17,10 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+/**
+ * Adds a small script to the Scalar page. After a login, register or refresh call on that page, the
+ * script fills the returned access token into the bearer field.
+ */
 @Component
 public class ScalarAuthBridgeFilter extends OncePerRequestFilter {
 
@@ -36,12 +40,16 @@ public class ScalarAuthBridgeFilter extends OncePerRequestFilter {
     ) throws ServletException, IOException {
         CapturingResponse capture = new CapturingResponse(response);
         filterChain.doFilter(request, capture);
+        // Text written through the writer may still be held there, so push it into the buffer
+        // first.
         capture.flushBuffer();
 
         byte[] body = capture.body();
         String contentType = response.getContentType();
         if (contentType != null && contentType.startsWith(MediaType.TEXT_HTML_VALUE) && body.length > 0) {
             String html = new String(body, StandardCharsets.UTF_8);
+            // Insert before the page's first external script, so the bridge wraps window.fetch
+            // before Scalar loads.
             String marker = "<script src=\"";
             int scriptAt = html.indexOf(marker);
             if (scriptAt >= 0) {
@@ -50,6 +58,7 @@ public class ScalarAuthBridgeFilter extends OncePerRequestFilter {
             }
         }
 
+        // The body may have grown, so the length is set from the final bytes.
         response.setContentLength(body.length);
         response.getOutputStream().write(body);
     }
@@ -66,6 +75,7 @@ public class ScalarAuthBridgeFilter extends OncePerRequestFilter {
         }
     }
 
+    /** Holds the page in memory so the filter can change it before anything reaches the client. */
     private static final class CapturingResponse extends HttpServletResponseWrapper {
 
         private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
@@ -86,6 +96,7 @@ public class ScalarAuthBridgeFilter extends OncePerRequestFilter {
                     }
 
                     @Override
+                    // Writes only go to memory and never block, so there is nothing to notify.
                     public void setWriteListener(WriteListener listener) {
                     }
 
@@ -107,6 +118,8 @@ public class ScalarAuthBridgeFilter extends OncePerRequestFilter {
         }
 
         @Override
+        // Flush only into the memory buffer. Flushing the real response would commit it before the
+        // script is added.
         public void flushBuffer() {
             if (writer != null) {
                 writer.flush();
@@ -114,6 +127,7 @@ public class ScalarAuthBridgeFilter extends OncePerRequestFilter {
         }
 
         @Override
+        // Nothing has been sent yet, so downstream code may still change the response.
         public boolean isCommitted() {
             return false;
         }

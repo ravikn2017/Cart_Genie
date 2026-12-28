@@ -24,6 +24,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/** Lists the catalog and lets staff create and change products. */
 @Service
 public class InventoryService {
 
@@ -44,6 +45,15 @@ public class InventoryService {
         this.currentUser = currentUser;
     }
 
+    /**
+     * Returns the catalog sorted by SKU, with review totals. Without a limit the whole catalog is
+     * returned and the offset is ignored.
+     *
+     * @param offset products to skip. Null or a negative value means zero
+     * @param limit most products to return, or null for all
+     * @return the products, or an empty list when the offset is past the end or the limit is below
+     *     1
+     */
     @Transactional(readOnly = true)
     public List<InventoryResponse> list(Integer offset, Integer limit) {
         Map<UUID, ReviewStats> statsByItem = new HashMap<>();
@@ -63,6 +73,15 @@ public class InventoryService {
         return items.subList(start, Math.min(start + limit, items.size()));
     }
 
+    /**
+     * Creates a product and writes an audit row.
+     *
+     * @param request product details
+     * @return the new product
+     * @throws ForbiddenException if the caller is not staff
+     * @throws DuplicateSkuException if the SKU is in use
+     * @throws BadRequestException if the image address does not start with http:// or https://
+     */
     @Transactional
     public InventoryResponse create(CreateInventoryRequest request) {
         User actor = requireStaff();
@@ -94,6 +113,18 @@ public class InventoryService {
         return toResponse(item, null);
     }
 
+    /**
+     * Changes the fields that are present in the request. The audit row lists each old and new
+     * value. If nothing really changes, nothing is saved and no audit row is written.
+     *
+     * @param id product id
+     * @param request fields to change
+     * @return the product
+     * @throws ForbiddenException if the caller is not staff
+     * @throws BadRequestException if no field is given, the name is blank, or the image address is
+     *     invalid
+     * @throws NotFoundException if the product does not exist
+     */
     @Transactional
     public InventoryResponse update(UUID id, UpdateInventoryRequest request) {
         User actor = requireStaff();
@@ -107,6 +138,7 @@ public class InventoryService {
             throw new BadRequestException("Provide a field to change");
         }
 
+        // Lock the row, so a stock change cannot overwrite an order being placed at the same time.
         InventoryItem item = inventoryItemRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new NotFoundException("Inventory item not found"));
         List<String> changes = new ArrayList<>();
@@ -166,6 +198,10 @@ public class InventoryService {
         return Math.round(average * 10.0) / 10.0;
     }
 
+    /**
+     * Sets an optional text field and notes the change. Null means the field was not sent. A blank
+     * value clears it.
+     */
     private void applyText(
             List<String> changes,
             String label,

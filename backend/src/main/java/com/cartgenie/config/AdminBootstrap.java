@@ -7,6 +7,9 @@ import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
 
+/**
+ * Creates the local admin and store manager at startup when their emails are not registered yet.
+ */
 @Component
 public class AdminBootstrap implements ApplicationRunner {
 
@@ -26,6 +29,12 @@ public class AdminBootstrap implements ApplicationRunner {
         this.managerProperties = managerProperties;
     }
 
+    /**
+     * Makes sure both staff users exist. Existing users are left unchanged.
+     *
+     * @param args startup arguments, not used
+     * @throws IllegalStateException if a configured email or password is missing
+     */
     @Override
     public void run(ApplicationArguments args) {
         authService.ensureLocalAdmin();

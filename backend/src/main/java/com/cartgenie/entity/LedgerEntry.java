@@ -15,6 +15,9 @@ import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.UUID;
 
+/**
+ * Record of one money transfer between two accounts. A database trigger blocks updates and deletes.
+ */
 @Entity
 @Table(name = "ledger_entries")
 public class LedgerEntry {
@@ -38,6 +41,7 @@ public class LedgerEntry {
     @Column(nullable = false, length = 32)
     private LedgerReason reason;
 
+    /** Order behind a payment or refund. Null for signup credit and wallet top-ups. */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "order_id")
     private Order order;

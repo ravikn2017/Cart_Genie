@@ -22,6 +22,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/** Manages the caller's cart and turns it into an order. A cart does not reserve stock. */
 @Service
 public class CartService {
 
@@ -45,6 +46,11 @@ public class CartService {
         this.currentUser = currentUser;
     }
 
+    /**
+     * Returns the caller's cart. Reading does not create one.
+     *
+     * @return the cart, or an empty response with a null id when there is none
+     */
     @Transactional(readOnly = true)
     public CartResponse get() {
         User actor = currentUser.requireUser();
@@ -53,6 +59,15 @@ public class CartService {
                 .orElseGet(() -> new CartResponse(null, List.of()));
     }
 
+    /**
+     * Adds a product to the cart, and creates the cart on first use. If the product is already
+     * there, the quantities are added together. Stock is not checked until checkout.
+     *
+     * @param request product and quantity
+     * @return the updated cart
+     * @throws NotFoundException if the product does not exist
+     * @throws BadRequestException if the combined quantity is too large
+     */
     @Transactional
     public CartResponse add(AddCartItemRequest request) {
         User actor = currentUser.requireUser();
@@ -76,6 +91,14 @@ public class CartService {
         return toResponse(cart);
     }
 
+    /**
+     * Replaces the quantity of a cart line.
+     *
+     * @param itemId cart line id
+     * @param request new quantity
+     * @return the updated cart
+     * @throws NotFoundException if the line does not exist or is in another user's cart
+     */
     @Transactional
     public CartResponse update(UUID itemId, UpdateCartItemRequest request) {
         CartItem line = requireOwnItem(itemId);
@@ -84,11 +107,26 @@ public class CartService {
         return toResponse(line.getCart());
     }
 
+    /**
+     * Removes a line from the cart.
+     *
+     * @param itemId cart line id
+     * @throws NotFoundException if the line does not exist or is in another user's cart
+     */
     @Transactional
     public void remove(UUID itemId) {
         cartItemRepository.delete(requireOwnItem(itemId));
     }
 
+    /**
+     * Places an unpaid order from the cart, then empties the cart. Both happen in one transaction,
+     * so the cart is kept if the order fails.
+     *
+     * @return the new order, awaiting payment
+     * @throws BadRequestException if the cart is empty, or the total is zero or too large
+     * @throws com.cartgenie.exception.InsufficientStockException if a product does not have enough
+     *     stock
+     */
     @Transactional
     public OrderResponse checkout() {
         User actor = currentUser.requireUser();
@@ -115,6 +153,7 @@ public class CartService {
         User actor = currentUser.requireUser();
         CartItem line = cartItemRepository.findById(itemId)
                 .orElseThrow(() -> new NotFoundException("Cart item not found"));
+        // Same answer as a missing line, so other users' cart lines are not revealed.
         if (!line.getCart().getUser().getId().equals(actor.getId())) {
             throw new NotFoundException("Cart item not found");
         }

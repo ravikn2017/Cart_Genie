@@ -12,6 +12,28 @@ import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+/**
+ * A refund request with the product, the people involved and the current order state.
+ *
+ * @param id refund request id
+ * @param orderId order id
+ * @param orderItemId refunded line, or null for a full refund
+ * @param productSku SKU of the line, or every SKU in the order for a full refund
+ * @param productName name of the line, or every product name in the order for a full refund
+ * @param amountCents refund amount in cents
+ * @param reason reason given
+ * @param status current status of the request
+ * @param requestedByUserId user who filed it
+ * @param requestedByName name of that user
+ * @param requestedByRole role that user acted in
+ * @param onBehalfOfUserId customer the assistant filed for, or null
+ * @param decidedByUserId staff member who decided, or null
+ * @param decidedByName name of that staff member, or null
+ * @param createdAt when it was filed
+ * @param decidedAt when it was decided, or null while waiting
+ * @param orderStatus current status of the order
+ * @param refundedCents amount returned on the order in cents
+ */
 public record RefundRequestResponse(
         UUID id,
         UUID orderId,
@@ -33,6 +55,13 @@ public record RefundRequestResponse(
         long refundedCents
 ) {
 
+    /**
+     * Builds the response from a request.
+     *
+     * @param row refund request to convert
+     * @param items every line of the order, used to name the products of a full refund
+     * @return the response
+     */
     public static RefundRequestResponse from(RefundRequest row, List<OrderItem> items) {
         Order order = row.getOrder();
         OrderItem line = row.getOrderItem();

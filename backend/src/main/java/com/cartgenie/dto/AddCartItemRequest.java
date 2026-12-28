@@ -4,6 +4,12 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import java.util.UUID;
 
+/**
+ * Request to add a product to the cart.
+ *
+ * @param inventoryId product id
+ * @param quantity units to add to any already in the cart
+ */
 public record AddCartItemRequest(
         @NotNull(message = "Inventory item is required")
         UUID inventoryId,

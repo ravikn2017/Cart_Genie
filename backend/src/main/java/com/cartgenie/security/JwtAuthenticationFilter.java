@@ -17,6 +17,12 @@ import org.springframework.security.web.authentication.WebAuthenticationDetailsS
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+/**
+ * Signs the caller in from the {@code Authorization: Bearer} header.
+ *
+ * <p>This filter never rejects a request. With a missing or bad token the request stays anonymous,
+ * and the route rules decide whether that is allowed.
+ */
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
@@ -48,9 +54,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         try {
             String email = jwtService.extractEmail(token);
+            // Keep a sign-in made by an earlier filter, such as the agent recorder key.
             if (email != null && SecurityContextHolder.getContext().getAuthentication() == null) {
                 UserDetails userDetails = userDetailsService.loadUserByUsername(email);
-                if (jwtService.isTokenValid(token, userDetails.getUsername())) {
+                if (jwtService.isTokenValid(token, userDetails.getUsername())
+                        && jwtService.isAgentTokenAllowed(token, ((CartGenieUserDetails) userDetails).getId())) {
                     CartGenieUserDetails principal = principalWithTokenRole(token, (CartGenieUserDetails) userDetails);
                     UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
                             principal,
@@ -68,6 +76,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         filterChain.doFilter(request, response);
     }
 
+    /**
+     * Uses the role on the token instead of the stored one, so a role change applies on the next
+     * login or refresh. This also lets a customer's AGENT token act as AGENT.
+     */
     private CartGenieUserDetails principalWithTokenRole(String token, CartGenieUserDetails loaded) {
         Role role = jwtService.extractRole(token);
         if (role == null) {

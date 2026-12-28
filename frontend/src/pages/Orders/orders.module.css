@@ -20,9 +20,17 @@
 
 .muted,
 .card p,
-.line p {
+.line p,
+.panel p {
   color: var(--muted);
   margin: 0.2rem 0 0;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(280px, 0.85fr);
+  gap: 1.1rem;
+  align-items: start;
 }
 
 .list,
@@ -34,7 +42,8 @@
 
 .card,
 .line,
-.actions {
+.actions,
+.panel {
   display: flex;
   justify-content: space-between;
   gap: 1rem;
@@ -45,12 +54,112 @@
   border: 1px solid var(--line);
 }
 
+.card {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+
+.cardOn {
+  border-color: var(--copper);
+}
+
+.thumbs {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.thumbs img,
+.thumbs span {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  object-fit: cover;
+  border: 2px solid var(--surface);
+  background: var(--bg);
+}
+
+.thumbs img + img,
+.thumbs span {
+  margin-left: -12px;
+}
+
+.thumbs span {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.cardBody {
+  flex: 1;
+  min-width: 0;
+}
+
 .card h2,
-.line h2 {
+.line h2,
+.panel h2 {
   margin: 0;
   font-size: 1.45rem;
 }
 
+.card p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel {
+  position: sticky;
+  top: 5.5rem;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.panelHead {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: flex-start;
+}
+
+.line {
+  justify-content: flex-start;
+}
+
+.line img {
+  width: 64px;
+  height: 64px;
+  border-radius: 16px;
+  object-fit: cover;
+  flex: 0 0 auto;
+}
+
+.line div {
+  flex: 1;
+  min-width: 0;
+}
+
+.line h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
 .actions {
   justify-content: flex-end;
+}
+
+@media (max-width: 900px) {
+  .layout {
+    grid-template-columns: 1fr;
+  }
+
+  .panel {
+    position: static;
+    order: -1;
+  }
 }

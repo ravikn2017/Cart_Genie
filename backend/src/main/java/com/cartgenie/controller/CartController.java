@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+/** Endpoints for the caller's cart and checkout. */
 @RestController
 @RequestMapping("/api/v1/cart")
 @Tag(name = "Cart")
@@ -32,6 +33,11 @@ public class CartController {
         this.cartService = cartService;
     }
 
+    /**
+     * Returns the caller's cart.
+     *
+     * @return the cart, which may be empty
+     */
     @GetMapping
     @PreAuthorize("hasRole('CUSTOMER')")
     @Operation(summary = "Read the caller's cart. Stock is unchanged")
@@ -39,6 +45,14 @@ public class CartController {
         return cartService.get();
     }
 
+    /**
+     * Adds a product to the cart.
+     *
+     * @param request product and quantity
+     * @return the updated cart
+     * @throws com.cartgenie.exception.NotFoundException if the product does not exist
+     * @throws com.cartgenie.exception.BadRequestException if the combined quantity is too large
+     */
     @PostMapping("/items")
     @PreAuthorize("hasRole('CUSTOMER')")
     @Operation(summary = "Add a product to the caller's cart")
@@ -46,6 +60,14 @@ public class CartController {
         return cartService.add(request);
     }
 
+    /**
+     * Replaces the quantity of a cart line.
+     *
+     * @param id cart line id
+     * @param request new quantity
+     * @return the updated cart
+     * @throws com.cartgenie.exception.NotFoundException if the line is not in the caller's cart
+     */
     @PatchMapping("/items/{id}")
     @PreAuthorize("hasRole('CUSTOMER')")
     @Operation(summary = "Change the quantity of a cart line")
@@ -53,6 +75,13 @@ public class CartController {
         return cartService.update(id, request);
     }
 
+    /**
+     * Removes a line from the cart.
+     *
+     * @param id cart line id
+     * @return an empty response with status 204
+     * @throws com.cartgenie.exception.NotFoundException if the line is not in the caller's cart
+     */
     @DeleteMapping("/items/{id}")
     @PreAuthorize("hasRole('CUSTOMER')")
     @Operation(summary = "Remove a line from the caller's cart")
@@ -61,6 +90,15 @@ public class CartController {
         return ResponseEntity.noContent().build();
     }
 
+    /**
+     * Turns the cart into an unpaid order and empties the cart.
+     *
+     * @return the new order, with status 201
+     * @throws com.cartgenie.exception.BadRequestException if the cart is empty, or the total is
+     *     zero or too large
+     * @throws com.cartgenie.exception.InsufficientStockException if a product does not have enough
+     *     stock
+     */
     @PostMapping("/checkout")
     @PreAuthorize("hasRole('CUSTOMER')")
     @Operation(summary = "Turn the cart into a pending order and clear the cart. No money moves")

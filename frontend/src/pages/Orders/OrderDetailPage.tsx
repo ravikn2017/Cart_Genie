@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle } from '@mui/material';
 import { Link, useParams } from 'react-router-dom';
 import StatusChip from '@/components/StatusChip';
 import { useAuth } from '@/hooks/useAuth';
 import { cancelOrder, fetchOrder, payOrder } from '@/services/orderApi';
+import { listInventory } from '@/services/inventoryApi';
 import { getErrorMessage } from '@/services/httpClient';
-import type { Order } from '@/types/shop';
+import type { InventoryItem, Order } from '@/types/shop';
+import { productImage } from '@/utils/images';
 import { formatCents, formatWhen, lineTotalCents, notifyMoneyMoved } from '@/utils/money';
 import styles from './orders.module.css';
 
@@ -13,16 +15,23 @@ export default function OrderDetailPage() {
   const { id = '' } = useParams();
   const { user } = useAuth();
   const [order, setOrder] = useState<Order | null>(null);
+  const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [error, setError] = useState('');
   const [pending, setPending] = useState<'pay' | 'cancel' | null>(null);
   const [busy, setBusy] = useState(false);
+  const inventoryById = useMemo(() => {
+    const next = new Map<string, InventoryItem>();
+    inventory.forEach((item) => next.set(item.id, item));
+    return next;
+  }, [inventory]);
 
   useEffect(() => {
     let mounted = true;
-    fetchOrder(id)
-      .then((next) => {
+    Promise.all([fetchOrder(id), listInventory()])
+      .then(([nextOrder, nextInventory]) => {
         if (mounted) {
-          setOrder(next);
+          setOrder(nextOrder);
+          setInventory(nextInventory);
         }
       })
       .catch((err: unknown) => {
@@ -78,15 +87,19 @@ export default function OrderDetailPage() {
       </header>
       {error ? <Alert severity="error">{error}</Alert> : null}
       <div className={styles.lines}>
-        {order.items.map((item) => (
-          <article key={item.id} className={styles.line}>
-            <div>
-              <h2>{item.name}</h2>
-              <p>{item.quantity} × {formatCents(item.unitPriceCents)}</p>
-            </div>
-            <strong>{formatCents(lineTotalCents(item))}</strong>
-          </article>
-        ))}
+        {order.items.map((item) => {
+          const product = inventoryById.get(item.inventoryId);
+          return (
+            <article key={item.id} className={styles.line}>
+              <img src={productImage(product ?? { sku: item.sku, name: item.name, imageUrl: null })} alt="" />
+              <div>
+                <h2>{item.name}</h2>
+                <p>{item.quantity} × {formatCents(item.unitPriceCents)}</p>
+              </div>
+              <strong>{formatCents(lineTotalCents(item))}</strong>
+            </article>
+          );
+        })}
       </div>
       {owns && unpaid ? (
         <div className={styles.actions}>

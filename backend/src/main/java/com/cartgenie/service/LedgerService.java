@@ -13,6 +13,9 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/**
+ * The only place that moves money. Each transfer updates two balances and writes one ledger entry.
+ */
 @Service
 public class LedgerService {
 
@@ -24,6 +27,21 @@ public class LedgerService {
         this.ledgerEntryRepository = ledgerEntryRepository;
     }
 
+    /**
+     * Moves money between two accounts. It joins the caller's transaction, so the transfer rolls
+     * back if the rest of that work fails.
+     *
+     * @param fromAccountId account to take from
+     * @param toAccountId account to pay into
+     * @param amountCents amount in cents, greater than zero
+     * @param reason why the money moves
+     * @param order related order, or null
+     * @return the saved ledger entry
+     * @throws BadRequestException if the amount is not positive or both accounts are the same
+     * @throws NotFoundException if either account does not exist
+     * @throws InsufficientBalanceException if the paying account does not hold enough
+     * @throws ArithmeticException if the receiving balance would overflow
+     */
     @Transactional
     public LedgerEntry transfer(
             UUID fromAccountId,
@@ -39,6 +57,8 @@ public class LedgerService {
             throw new BadRequestException("Accounts must differ");
         }
 
+        // Always lock the lower id first. Two transfers between the same accounts in opposite
+        // directions would otherwise deadlock.
         UUID firstId = fromAccountId.compareTo(toAccountId) < 0 ? fromAccountId : toAccountId;
         UUID secondId = firstId.equals(fromAccountId) ? toAccountId : fromAccountId;
         Account first = accountRepository.findByIdForUpdate(firstId)
@@ -48,6 +68,7 @@ public class LedgerService {
         Account from = first.getId().equals(fromAccountId) ? first : second;
         Account to = first.getId().equals(toAccountId) ? first : second;
 
+        // Check only after locking, so another transfer cannot spend the same money.
         if (from.getBalanceCents() < amountCents) {
             throw new InsufficientBalanceException();
         }

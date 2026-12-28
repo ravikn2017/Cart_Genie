@@ -17,6 +17,13 @@ import jakarta.persistence.Version;
 import java.time.Instant;
 import java.util.UUID;
 
+/**
+ * A wallet balance in cents. Each user has one customer account, and the shop has its own platform
+ * accounts.
+ *
+ * <p>Change a balance only through {@link com.cartgenie.service.LedgerService LedgerService}, so
+ * that every change has a ledger entry.
+ */
 @Entity
 @Table(name = "accounts")
 public class Account {
@@ -29,12 +36,14 @@ public class Account {
     @Column(nullable = false, length = 32)
     private AccountKind kind;
 
+    /** Fixed code of a platform account. Null for a customer account. */
     @Column(unique = true, length = 64)
     private String code;
 
     @Column(nullable = false, length = 255)
     private String name;
 
+    /** Owner of a customer account. Null for a platform account. */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_id", unique = true)
     private User user;
@@ -48,6 +57,10 @@ public class Account {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    /**
+     * Optimistic lock. A save based on an outdated copy fails instead of overwriting a newer
+     * balance.
+     */
     @Version
     @Column(nullable = false)
     private Integer version;

@@ -20,7 +20,7 @@ export default function AssistantPage() {
         <p className={styles.kicker}>Shop</p>
         <h1>Shop assistant</h1>
         <p className={styles.lead}>
-          Ask about products, reviews, your orders, and refund terms. This chat cannot order, pay, or file a refund.
+          Ask about products, reviews, your orders, and refund terms. After you confirm, this chat can file a refund. It cannot order or pay.
         </p>
       </header>
       <section className={styles.panel}>

@@ -1,3 +1,10 @@
+"""Wire the shop graph and choose the next node after a turn.
+
+`app/main.py` calls `compiled_graph.invoke` for each chat turn.
+`export_graph.py` reads the same compiled graph when it draws the picture.
+Nodes do the work. The routers here only pick the next step from the state.
+"""
+
 from langgraph.graph import END, START, StateGraph
 
 from config import (
@@ -15,21 +22,33 @@ from refund.checks import validate_proposal
 from state.agent_state import AgentState
 
 
+# Called after bind_customer. Picks load_shop_context, handoff, or stop.
 def route_after_bind(state: AgentState) -> str:
+    # bind_customer already wrote the sign-in reply. Stop before any shop data is read.
     if not state.get("customer_id"):
         return END
+    # This visit already ended with a handoff. Repeat that instead of starting a new shop turn.
     if state.get("handed_off"):
         return "handoff"
     return "load_shop_context"
 
 
+# Called after assistant. Picks handoff, file_refund, or stop.
+# The order of the checks matters: a person request wins over filing a refund.
 def route_after_assistant(state: AgentState) -> str:
+    # A person request, a stalled refund, or several partials goes to a person
+    # even while a refund is still being collected.
     if state.get("asked_for_person"):
         return "handoff"
     if state.get("refund_stall_handoff"):
         return "handoff"
+    if state.get("refund_handoff"):
+        return "handoff"
+    # File only after the customer confirmed and the proposal still matches the shop facts.
     if state.get("refund_ready") and validate_proposal(state) is None:
         return "file_refund"
+    # An in-progress refund stays in the chat so follow-up questions are not
+    # treated as unresolved or out of scope. Repeated shop-load failures still hand off.
     if state.get("refund_mode"):
         if int(state.get("load_error_count") or 0) >= LOAD_ERROR_HANDOFF_COUNT:
             return "handoff"
@@ -45,6 +64,7 @@ def route_after_assistant(state: AgentState) -> str:
     return END
 
 
+# Adds the nodes and edges, then compiles. Importing this module builds the graph once.
 def build_shop_graph():
     graph = StateGraph(AgentState)
     graph.add_node("bind_customer", bind_customer)
@@ -59,16 +79,19 @@ def build_shop_graph():
         route_after_bind,
         {"load_shop_context": "load_shop_context", "handoff": "handoff", END: END},
     )
+    # The assistant always speaks after the shop facts are loaded.
     graph.add_edge("load_shop_context", "assistant")
     graph.add_conditional_edges(
         "assistant",
         route_after_assistant,
         {"handoff": "handoff", "file_refund": "file_refund", END: END},
     )
+    # The customer hears Java's result as a sentence, then the turn ends.
     graph.add_edge("file_refund", "explain_result")
     graph.add_edge("explain_result", END)
     graph.add_edge("handoff", END)
     return graph.compile()
 
 
+# Built once when the module is imported. Chat turns and the graph picture share this.
 compiled_graph = build_shop_graph()

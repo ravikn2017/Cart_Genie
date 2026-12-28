@@ -13,6 +13,10 @@ import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.UUID;
 
+/**
+ * A refresh token that is still usable. The row is deleted on refresh or logout, so each token
+ * works once.
+ */
 @Entity
 @Table(name = "refresh_tokens")
 public class RefreshToken {
@@ -25,6 +29,7 @@ public class RefreshToken {
     @JoinColumn(name = "user_id", nullable = false)
     private User user;
 
+    /** SHA-256 hash of the token. The raw token is only ever held by the client. */
     @Column(name = "token_hash", nullable = false, unique = true, length = 255)
     private String tokenHash;
 

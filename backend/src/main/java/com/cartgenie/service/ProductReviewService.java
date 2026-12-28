@@ -21,6 +21,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/** Manages product reviews and their likes. */
 @Service
 public class ProductReviewService {
 
@@ -44,6 +45,15 @@ public class ProductReviewService {
         this.currentUser = currentUser;
     }
 
+    /**
+     * Adds the caller's review of a product and writes an audit row. A blank comment is stored as
+     * null. The caller does not need to have bought the product.
+     *
+     * @param request product, rating and optional comment
+     * @return the new review
+     * @throws NotFoundException if the product does not exist
+     * @throws DuplicateReviewException if the caller already reviewed it
+     */
     @Transactional
     public ProductReviewResponse create(CreateProductReviewRequest request) {
         User actor = currentUser.requireUser();
@@ -72,6 +82,13 @@ public class ProductReviewService {
         return ProductReviewResponse.from(review, 0);
     }
 
+    /**
+     * Returns the reviews of a product, newest first.
+     *
+     * @param inventoryId product id
+     * @return the reviews with their like counts
+     * @throws NotFoundException if the product does not exist
+     */
     @Transactional(readOnly = true)
     public List<ProductReviewResponse> listForInventory(UUID inventoryId) {
         if (!inventoryItemRepository.existsById(inventoryId)) {
@@ -84,6 +101,13 @@ public class ProductReviewService {
                 .toList();
     }
 
+    /**
+     * Likes a review. Liking it again changes nothing.
+     *
+     * @param reviewId review id
+     * @return the review with its current like count
+     * @throws NotFoundException if the review does not exist
+     */
     @Transactional
     public ProductReviewResponse like(UUID reviewId) {
         User actor = currentUser.requireUser();
@@ -98,6 +122,12 @@ public class ProductReviewService {
         return ProductReviewResponse.from(review, productReviewLikeRepository.countByReviewId(reviewId));
     }
 
+    /**
+     * Removes the caller's like. Nothing happens if there was none.
+     *
+     * @param reviewId review id
+     * @throws NotFoundException if the review does not exist
+     */
     @Transactional
     public void unlike(UUID reviewId) {
         User actor = currentUser.requireUser();
@@ -108,6 +138,13 @@ public class ProductReviewService {
                 .ifPresent(productReviewLikeRepository::delete);
     }
 
+    /**
+     * Deletes a review and writes an audit row. The database deletes its likes too.
+     *
+     * @param reviewId review id
+     * @throws ForbiddenException if the caller is not an admin
+     * @throws NotFoundException if the review does not exist
+     */
     @Transactional
     public void delete(UUID reviewId) {
         User actor = currentUser.requireUser();
@@ -128,6 +165,7 @@ public class ProductReviewService {
         );
     }
 
+    /** Counts likes for the whole list in one query, instead of one query per review. */
     private Map<UUID, Long> likeCounts(List<ProductReview> reviews) {
         if (reviews.isEmpty()) {
             return Map.of();

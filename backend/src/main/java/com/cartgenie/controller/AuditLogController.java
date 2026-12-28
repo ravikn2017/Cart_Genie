@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+/** Read-only endpoint for the audit log. */
 @RestController
 @RequestMapping("/api/v1/audit-logs")
 @Tag(name = "Audit logs")
@@ -21,6 +22,11 @@ public class AuditLogController {
         this.auditService = auditService;
     }
 
+    /**
+     * Returns the whole audit log. Admin only.
+     *
+     * @return all audit rows, newest first
+     */
     @GetMapping
     @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Read the audit log. Admin only. Insert only")

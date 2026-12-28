@@ -97,6 +97,7 @@ def refund_proposal(**overrides) -> dict:
         "order_item_id": LINE_A_ID,
         "amount_cents": None,
         "reason": REFUND_REASON,
+        "whole_order": False,
     }
     proposal.update(overrides)
     return proposal
@@ -171,6 +172,35 @@ def clear_sessions() -> None:
 @pytest.fixture(autouse=True)
 def skip_record_save(monkeypatch) -> None:
     monkeypatch.setattr("app.main.save_flight_record", lambda record: None)
+
+
+@pytest.fixture(autouse=True)
+def stub_refund_client(monkeypatch) -> None:
+    def fake_file(
+        agent_token: str,
+        order_id: str,
+        reason: str,
+        order_item_id: str | None = None,
+        amount_cents: int | None = None,
+    ) -> dict[str, Any]:
+        amount = 1200 if amount_cents is None else int(amount_cents)
+        body = {
+            "id": "99999999-9999-9999-9999-999999999999",
+            "status": "PENDING_APPROVAL",
+            "amountCents": amount,
+        }
+        return {
+            "ok": True,
+            "kind": None,
+            "message": "",
+            "http_status": 201,
+            "status": "PENDING_APPROVAL",
+            "refund_id": body["id"],
+            "amount_cents": amount,
+            "body": body,
+        }
+
+    monkeypatch.setattr("nodes.file_refund.file_refund_request", fake_file)
 
 
 @pytest.fixture

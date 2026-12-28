@@ -8,6 +8,12 @@ import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 
+/**
+ * The signed-in user as Spring Security sees it. The email is the username.
+ *
+ * <p>For JWT requests the role comes from the token, so it can differ from the database until the
+ * next login or refresh.
+ */
 public class CartGenieUserDetails implements UserDetails {
 
     private final UUID id;
@@ -38,6 +44,7 @@ public class CartGenieUserDetails implements UserDetails {
 
     @Override
     public Collection<? extends GrantedAuthority> getAuthorities() {
+        // hasRole('ADMIN') looks for ROLE_ADMIN, so the prefix is required.
         return List.of(new SimpleGrantedAuthority("ROLE_" + role.name()));
     }
 

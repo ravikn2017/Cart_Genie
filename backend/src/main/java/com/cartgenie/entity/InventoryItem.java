@@ -12,6 +12,7 @@ import jakarta.persistence.Version;
 import java.time.Instant;
 import java.util.UUID;
 
+/** A product in the catalog, with its price in cents and its stock. */
 @Entity
 @Table(name = "inventory")
 public class InventoryItem {
@@ -41,6 +42,7 @@ public class InventoryItem {
     @Column(name = "price_cents", nullable = false)
     private long priceCents;
 
+    /** Units available to order. This drops when an order is placed, not when it is paid. */
     @Column(name = "stock_quantity", nullable = false)
     private int stockQuantity;
 
@@ -50,6 +52,9 @@ public class InventoryItem {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    /**
+     * Optimistic lock. A save based on an outdated copy fails instead of overwriting newer stock.
+     */
     @Version
     @Column(nullable = false)
     private Integer version;

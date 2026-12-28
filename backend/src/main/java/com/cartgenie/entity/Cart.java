@@ -15,6 +15,7 @@ import jakarta.persistence.Version;
 import java.time.Instant;
 import java.util.UUID;
 
+/** A user's shopping cart. Each user has at most one, and it does not reserve stock. */
 @Entity
 @Table(name = "carts")
 public class Cart {

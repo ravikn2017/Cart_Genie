@@ -2,6 +2,19 @@ package com.cartgenie.dto;
 
 import com.cartgenie.entity.RefundPolicy;
 
+/**
+ * Every refund rule, for staff and the agent. {@link PublicRefundPolicyResponse} is the public
+ * version.
+ *
+ * @param autoRefundLimitPercent largest refund approved without staff, as a percent of the item
+ *     value
+ * @param refundWindowDays days after the order in which an agent refund is accepted
+ * @param allowPartialRefund whether partial refunds are offered
+ * @param maxPartialPercent largest partial refund, as a percent of the line total
+ * @param customerTerms terms text shown to customers
+ * @param refundFollowUpLimit follow-up limit for refund chats, applied by the Python agent
+ * @param orderFollowUpLimit follow-up limit for order chats, applied by the Python agent
+ */
 public record RefundPolicyResponse(
         int autoRefundLimitPercent,
         int refundWindowDays,
@@ -12,6 +25,12 @@ public record RefundPolicyResponse(
         int orderFollowUpLimit
 ) {
 
+    /**
+     * Builds the full view of the policy.
+     *
+     * @param policy stored policy
+     * @return the response
+     */
     public static RefundPolicyResponse from(RefundPolicy policy) {
         return new RefundPolicyResponse(
                 policy.getAutoRefundLimitPercent(),

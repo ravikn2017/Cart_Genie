@@ -9,11 +9,19 @@ import java.util.List;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+/** Describes the API for the OpenAPI document that Scalar renders at {@code /scalar}. */
 @Configuration
 public class OpenApiConfig {
 
+    /** Name of the bearer security scheme in the OpenAPI document. */
     public static final String BEARER_SCHEME = "bearerAuth";
 
+    /**
+     * Builds the API description and requires a bearer token by default. Public endpoints opt out
+     * with an empty {@code @SecurityRequirements}.
+     *
+     * @return the OpenAPI definition
+     */
     @Bean
     public OpenAPI cartGenieOpenApi() {
         return new OpenAPI()

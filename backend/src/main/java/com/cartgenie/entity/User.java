@@ -14,6 +14,7 @@ import jakarta.persistence.Version;
 import java.time.Instant;
 import java.util.UUID;
 
+/** A person who can sign in to the shop. */
 @Entity
 @Table(name = "users")
 public class User {
@@ -22,9 +23,11 @@ public class User {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
+    /** Login email, stored in lowercase. */
     @Column(nullable = false, unique = true, length = 255)
     private String email;
 
+    /** BCrypt hash. The raw password is never stored. */
     @Column(name = "password_hash", nullable = false, length = 255)
     private String passwordHash;
 

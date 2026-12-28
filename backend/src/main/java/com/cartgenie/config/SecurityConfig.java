@@ -32,6 +32,12 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+/**
+ * Security setup for the API: stateless JWT login, route rules, the role hierarchy and CORS.
+ *
+ * <p>Controllers repeat the role checks with {@code @PreAuthorize}, so a route is still protected
+ * if one of the two rules is missed.
+ */
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity
@@ -57,9 +63,19 @@ public class SecurityConfig {
         this.objectMapper = objectMapper;
     }
 
+    /**
+     * Builds the filter chain and the access rule for each route. The first matching rule wins, so
+     * specific paths must stay above the wider customer rules at the end.
+     *
+     * @param http Spring Security builder
+     * @return the configured filter chain
+     * @throws Exception if Spring Security cannot build the chain
+     */
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
+                // Tokens travel in the Authorization header, not in cookies, so CSRF protection is
+                // not needed.
                 .csrf(AbstractHttpConfigurer::disable)
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .httpBasic(AbstractHttpConfigurer::disable)
@@ -73,6 +89,7 @@ public class SecurityConfig {
                                 writeError(request, response, HttpStatus.FORBIDDEN, "Access denied"))
                 )
                 .authorizeHttpRequests(auth -> auth
+                        // Browsers send CORS preflight requests without a token.
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                         .requestMatchers(
@@ -93,7 +110,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/refund-terms").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/inventory").hasAnyRole("STORE_MANAGER", "ADMIN")
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/inventory/**").hasAnyRole("STORE_MANAGER", "ADMIN")
-                        .requestMatchers(HttpMethod.POST, "/api/v1/orders/*/refund-requests").hasAnyRole("STORE_MANAGER", "ADMIN")
+                        // AGENT is outside the role hierarchy, so it has to be named. This rule
+                        // must stay above the /api/v1/orders/** customer rule.
+                        .requestMatchers(HttpMethod.POST, "/api/v1/orders/*/refund-requests").hasAnyRole("STORE_MANAGER", "ADMIN", "AGENT")
                         .requestMatchers(HttpMethod.GET, "/api/v1/refund-requests").hasAnyRole("STORE_MANAGER", "ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/v1/refund-requests/*/approve").hasAnyRole("STORE_MANAGER", "ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/v1/refund-requests/*/reject").hasAnyRole("STORE_MANAGER", "ADMIN")
@@ -101,7 +120,10 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/refund-policy").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/v1/agent/refund-policy").hasRole("AGENT")
                         .requestMatchers(HttpMethod.GET, "/api/v1/accounts").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/accounts/ledger").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/v1/audit-logs").hasRole("ADMIN")
+                        // Granted by the recorder key in AgentRecorderFilter. No user role has this
+                        // authority.
                         .requestMatchers(HttpMethod.POST, "/api/v1/agent-turns").hasAuthority("AGENT_RECORDER")
                         .requestMatchers(HttpMethod.GET, "/api/v1/agent-turns").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/v1/agent-turns/*").hasRole("ADMIN")
@@ -110,6 +132,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/v1/product-reviews/*/likes").hasRole("CUSTOMER")
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/product-reviews/*/likes").hasRole("CUSTOMER")
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/product-reviews/*").hasRole("ADMIN")
+                        // Shopper routes. Store managers and admins also pass through the role
+                        // hierarchy.
                         .requestMatchers(
                                 "/api/v1/auth/logout",
                                 "/api/v1/auth/me",
@@ -128,11 +152,22 @@ public class SecurityConfig {
         return http.build();
     }
 
+    /**
+     * Hashes and checks passwords with BCrypt.
+     *
+     * @return the password encoder
+     */
     @Bean
     public PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder();
     }
 
+    /**
+     * Admin includes store manager, and store manager includes customer. AGENT is left out on
+     * purpose, so an agent token gets none of the shopper or staff access.
+     *
+     * @return the role hierarchy
+     */
     @Bean
     static RoleHierarchy roleHierarchy() {
         RoleHierarchyImpl hierarchy = new RoleHierarchyImpl();
@@ -140,6 +175,12 @@ public class SecurityConfig {
         return hierarchy;
     }
 
+    /**
+     * Applies the role hierarchy to {@code @PreAuthorize} checks as well as to route rules.
+     *
+     * @param roleHierarchy hierarchy to apply
+     * @return the expression handler for method security
+     */
     @Bean
     static MethodSecurityExpressionHandler methodSecurityExpressionHandler(RoleHierarchy roleHierarchy) {
         DefaultMethodSecurityExpressionHandler handler = new DefaultMethodSecurityExpressionHandler();
@@ -147,6 +188,11 @@ public class SecurityConfig {
         return handler;
     }
 
+    /**
+     * Allows browser calls from the origins listed in {@code app.cors.allowed-origins}.
+     *
+     * @return the CORS rules for every path
+     */
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
@@ -160,6 +206,11 @@ public class SecurityConfig {
         return source;
     }
 
+    /**
+     * Writes the shared JSON error body. Security errors happen before a controller runs, so
+     * {@link com.cartgenie.exception.GlobalExceptionHandler GlobalExceptionHandler} does not see
+     * them.
+     */
     private void writeError(
             HttpServletRequest request,
             HttpServletResponse response,

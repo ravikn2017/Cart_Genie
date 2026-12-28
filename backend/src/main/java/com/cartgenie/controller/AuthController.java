@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+/** Endpoints for signup, login, token refresh, logout and the caller's profile. */
 @RestController
 @RequestMapping("/api/v1/auth")
 @Tag(name = "Auth")
@@ -30,6 +31,13 @@ public class AuthController {
         this.authService = authService;
     }
 
+    /**
+     * Registers a customer, credits their wallet and signs them in.
+     *
+     * @param request signup details
+     * @return tokens and profile, with status 201
+     * @throws com.cartgenie.exception.EmailAlreadyExistsException if the email is taken
+     */
     @PostMapping("/register")
     @SecurityRequirements
     @Operation(summary = "Register a customer and seed $500 from the opening float")
@@ -37,6 +45,14 @@ public class AuthController {
         return ResponseEntity.status(HttpStatus.CREATED).body(authService.register(request));
     }
 
+    /**
+     * Logs a user in.
+     *
+     * @param request login details
+     * @return tokens and profile
+     * @throws org.springframework.security.authentication.BadCredentialsException if the email or
+     *     password is wrong
+     */
     @PostMapping("/login")
     @SecurityRequirements
     @Operation(summary = "Log in and receive an access token and a refresh token")
@@ -44,6 +60,14 @@ public class AuthController {
         return ResponseEntity.ok(authService.login(request));
     }
 
+    /**
+     * Swaps a refresh token for a new pair. The old token stops working.
+     *
+     * @param request refresh token to swap
+     * @return new tokens and profile
+     * @throws com.cartgenie.exception.InvalidRefreshTokenException if the token is unknown, already
+     *     used or expired
+     */
     @PostMapping("/refresh")
     @SecurityRequirements
     @Operation(summary = "Rotate the refresh token and issue a new access token")
@@ -51,6 +75,11 @@ public class AuthController {
         return ResponseEntity.ok(authService.refresh(request));
     }
 
+    /**
+     * Returns the caller's profile, with the role from the access token.
+     *
+     * @return the caller's profile
+     */
     @GetMapping("/me")
     @PreAuthorize("hasRole('CUSTOMER')")
     @Operation(summary = "Read the caller on this access token")
@@ -58,6 +87,13 @@ public class AuthController {
         return authService.me();
     }
 
+    /**
+     * Deletes the given refresh token.
+     *
+     * @param request refresh token to delete
+     * @return an empty response with status 204, also when the token was already gone
+     * @throws com.cartgenie.exception.ForbiddenException if the token belongs to another user
+     */
     @PostMapping("/logout")
     @PreAuthorize("hasRole('CUSTOMER')")
     @Operation(summary = "Delete the presented refresh token")
