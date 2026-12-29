@@ -9,10 +9,12 @@ import type { RegisterRequest } from '@/types/auth';
 import { notifyMoneyMoved } from '@/utils/money';
 import styles from '../Login/login.module.css';
 
+/** The form also asks for the password twice. The second one is not sent. */
 interface RegisterForm extends RegisterRequest {
   confirmPassword: string;
 }
 
+/** The sign-up form. New accounts are always customers and start with $500. */
 export default function RegisterPage() {
   const navigate = useNavigate();
   const { register: registerAccount } = useAuth();
@@ -30,6 +32,7 @@ export default function RegisterPage() {
     setSubmitError('');
     try {
       await registerAccount({ email: values.email, password: values.password, name: values.name });
+      // The signup credit just arrived, so refresh any balance on screen.
       notifyMoneyMoved();
       navigate('/catalog');
     } catch (error) {

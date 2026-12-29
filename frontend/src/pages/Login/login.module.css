@@ -1,3 +1,5 @@
+/* Styles for LoginPage and RegisterPage, which share this file. */
+
 .page {
   min-height: 100vh;
   display: grid;

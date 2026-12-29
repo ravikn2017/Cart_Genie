@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import styles from './terms.module.css';
 
+/** The terms and conditions. This text is fixed and does not come from the API. */
 export default function TermsPage() {
   return (
     <div className={styles.page}>

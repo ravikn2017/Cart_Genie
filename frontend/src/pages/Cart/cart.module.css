@@ -1,3 +1,5 @@
+/* Styles for CartPage and CheckoutPage, which share this file. */
+
 .page {
   display: flex;
   flex-direction: column;

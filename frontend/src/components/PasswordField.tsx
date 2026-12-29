@@ -5,6 +5,7 @@ import { IconButton, InputAdornment, TextField, type TextFieldProps } from '@mui
 
 type PasswordFieldProps = Omit<TextFieldProps, 'type'>;
 
+/** A password input with a button to show or hide the text. */
 export default function PasswordField(props: PasswordFieldProps) {
   const [visible, setVisible] = useState(false);
 
@@ -20,6 +21,7 @@ export default function PasswordField(props: PasswordFieldProps) {
                 type="button"
                 aria-label={visible ? 'Hide password' : 'Show password'}
                 onClick={() => setVisible((current) => !current)}
+                // Keep the cursor in the input when the button is clicked.
                 onMouseDown={(event) => event.preventDefault()}
                 edge="end"
               >

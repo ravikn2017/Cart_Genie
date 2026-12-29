@@ -5,6 +5,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { roleLabel } from '@/utils/money';
 import styles from './profileMenu.module.css';
 
+/** Returns up to two initials, so "Ada Lovelace" becomes "AL". */
 function initials(name: string): string {
   return name
     .trim()
@@ -14,6 +15,7 @@ function initials(name: string): string {
     .join('');
 }
 
+/** The avatar in the header. It opens a menu with the user's details and sign-out. */
 export default function ProfileMenu() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();

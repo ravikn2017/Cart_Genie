@@ -8,11 +8,13 @@ import { getErrorMessage, useAuth } from '@/hooks/useAuth';
 import type { LoginRequest } from '@/types/auth';
 import styles from './login.module.css';
 
+/** The sign-in form. After signing in, users return to the page they came from. */
 export default function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { login } = useAuth();
   const [submitError, setSubmitError] = useState('');
+  // Set by ProtectedRoute and by the add-to-cart buttons.
   const from = (location.state as { from?: string } | null)?.from ?? '/catalog';
   const {
     register,

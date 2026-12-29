@@ -18,6 +18,7 @@ interface ThemeModeContextValue {
 
 const ThemeModeContext = createContext<ThemeModeContextValue | undefined>(undefined);
 
+/** Uses the saved choice, or the device setting when nothing is saved. */
 function initialMode(): ThemeMode {
   const stored = localStorage.getItem(STORAGE_KEY);
   if (stored === 'light' || stored === 'dark') {
@@ -26,6 +27,10 @@ function initialMode(): ThemeMode {
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
+/**
+ * Holds the light or dark choice and saves it in localStorage, so it lasts after
+ * the browser closes. AppTheme turns the choice into actual colours.
+ */
 export function ThemeModeProvider({ children }: { children: ReactNode }) {
   const [mode, setMode] = useState<ThemeMode>(initialMode);
 
@@ -42,6 +47,7 @@ export function ThemeModeProvider({ children }: { children: ReactNode }) {
   return <ThemeModeContext.Provider value={value}>{children}</ThemeModeContext.Provider>;
 }
 
+/** Gives access to the theme choice. Must be used inside ThemeModeProvider. */
 export function useThemeMode(): ThemeModeContextValue {
   const context = useContext(ThemeModeContext);
   if (!context) {

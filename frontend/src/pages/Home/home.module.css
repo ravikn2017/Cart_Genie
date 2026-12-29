@@ -1,3 +1,5 @@
+/* Styles for HomePage. */
+
 .page {
   display: flex;
   flex-direction: column;
@@ -39,6 +41,7 @@
   gap: 0.75rem;
 }
 
+/* The lamp drawing, built from three shapes: glow, shade, and stem. */
 .mark {
   height: 280px;
   position: relative;

@@ -15,6 +15,10 @@ import { isStaff } from '@/types/auth';
 import { formatCents, roleLabel } from '@/utils/money';
 import styles from './shopLayout.module.css';
 
+/**
+ * The frame around every shop page: header, navigation, phone menu, and footer.
+ * The current page appears where Outlet is.
+ */
 export default function ShopLayout() {
   const { user, isAuthenticated } = useAuth();
   const { count } = useCart();
@@ -22,6 +26,7 @@ export default function ShopLayout() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [balance, setBalance] = useState<number | null>(null);
 
+  // Load the wallet balance for the header, and reload it whenever money moves.
   useEffect(() => {
     if (!isAuthenticated) {
       setBalance(null);
@@ -51,6 +56,7 @@ export default function ShopLayout() {
     };
   }, [isAuthenticated]);
 
+  // The menu links depend on the role.
   const links = [
     { to: '/catalog', label: 'Shop', end: false },
     ...(isAuthenticated
@@ -72,6 +78,7 @@ export default function ShopLayout() {
     ...(user?.role === 'ADMIN' ? [{ to: '/admin', label: 'Admin', end: true }] : []),
   ];
 
+  // The same links are used in the header and in the phone menu.
   const nav = (
     <nav className={styles.nav}>
       {links.map((link) => (
@@ -120,6 +127,7 @@ export default function ShopLayout() {
         </div>
       </header>
 
+      {/* Phone menu. */}
       <Drawer anchor="right" open={menuOpen} onClose={() => setMenuOpen(false)}>
         <div className={styles.drawer}>
           <div className={styles.drawerTop}>

@@ -1,9 +1,12 @@
+/* Styles for ShopLayout: header, navigation, phone menu, and footer. */
+
 .shell {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
 }
 
+/* The header stays at the top while the page scrolls. */
 .header {
   position: sticky;
   top: 0;
@@ -79,6 +82,7 @@
   cursor: pointer;
 }
 
+/* Hidden on wide screens. The media query below shows it on small ones. */
 .menuButton {
   display: none;
 }
@@ -102,6 +106,7 @@
   color: var(--muted);
 }
 
+/* The bottom padding leaves room for the floating assistant button. */
 .main {
   width: min(1120px, calc(100% - 2rem));
   margin: 0 auto;
@@ -150,6 +155,7 @@
   text-align: right;
 }
 
+/* Small screens: the links move into the menu and the footer stacks. */
 @media (max-width: 860px) {
   .desktopNav {
     display: none;

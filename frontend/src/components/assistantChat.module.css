@@ -1,3 +1,5 @@
+/* Styles for AssistantChat: message bubbles, suggestions, and the input row. */
+
 .chat {
   display: flex;
   flex-direction: column;
@@ -37,6 +39,7 @@
   border-bottom-right-radius: 6px;
 }
 
+/* The dark theme's green is too pale for light text, so use gold with dark text. */
 [data-theme='dark'] .user {
   color: #1c140c;
   background: var(--gold);
@@ -49,6 +52,7 @@
   margin: 0.15rem 0 0.35rem;
 }
 
+/* The three bouncing dots shown while the assistant is thinking. */
 .dots {
   display: inline-flex;
   align-items: center;
@@ -123,6 +127,7 @@
   opacity: 0.6;
 }
 
+/* Shown in place of the input after a handoff. */
 .ended {
   display: flex;
   flex-direction: column;

@@ -212,12 +212,13 @@ A refund-terms question ends at the reply. A refund request or a reported proble
 
 Code then checks that the order is in this customer's loaded orders, the status is `PAID`, `createdAt` is within `refundWindowDays`, the product is named or the order has one line, the reason is at least 20 characters, and a partial amount is within the line total and `maxPartialPercent`. A failed check becomes a reply.
 
-`file_refund` maps the proposal to the two shapes Java accepts, signs a 5-minute `AGENT` token, and calls `mcp-refund`. Java applies the window, partial cap, and `autoRefundLimitPercent`. Limit 0 sends every valid agent refund to a manager. A whole-order return sends no line and no amount. Returning one item out of several is refused before filing. If Java refuses a second refund, the reply names the items on that order and says an order can have only one refund.
+`file_refund` maps the proposal to the two shapes Java accepts, asks Java for a 5-minute `AGENT` token with the customer JWT and `AGENT_EXCHANGE_KEY`, and calls `mcp-refund`. Java signs the token. `mcp-refund` checks it with the public key before it posts the refund. Java applies the window, partial cap, and `autoRefundLimitPercent`. Limit 0 sends every valid agent refund to a manager. A whole-order return sends no line and no amount. Returning one item out of several is refused before filing. If Java refuses a second refund, the reply names the items on that order and says an order can have only one refund.
 
 ```mermaid
 sequenceDiagram
   participant C as Customer
   participant A as Agent
+  participant M as mcp-refund
   participant J as Java API
 
   C->>A: I want a refund for the mug
@@ -227,9 +228,13 @@ sequenceDiagram
   A-->>C: Restate the refund and wait
   C->>A: yes
   A->>A: validate_proposal
-  A->>A: sign AGENT JWT, start mcp-refund
-  A->>J: POST refund-requests with AGENT JWT
-  J-->>A: PENDING_APPROVAL or AUTO_APPROVED
+  A->>J: POST agent-token with customer JWT and exchange key
+  J-->>A: 5-minute AGENT JWT, signed by Java
+  A->>M: Start child, check tool pin, call file_refund_request
+  M->>M: Check AGENT JWT with the public key
+  M->>J: POST refund-requests with AGENT JWT
+  J-->>M: PENDING_APPROVAL or AUTO_APPROVED
+  M-->>A: Java's answer
   A-->>C: waiting for a manager, or money returned
 ```
 

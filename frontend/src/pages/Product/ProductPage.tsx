@@ -10,6 +10,7 @@ import { productImage } from '@/utils/images';
 import { formatCents, formatWhen } from '@/utils/money';
 import styles from './product.module.css';
 
+/** One product with its details, an add-to-cart button, and its reviews. */
 export default function ProductPage() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
@@ -17,6 +18,8 @@ export default function ProductPage() {
   const { addItem } = useCart();
   const [item, setItem] = useState<InventoryItem | null>(null);
   const [reviews, setReviews] = useState<ProductReview[]>([]);
+  // Likes made since the page opened. The API does not say which reviews this user
+  // liked earlier, so those still show "Like".
   const [liked, setLiked] = useState<Record<string, boolean>>({});
   const [error, setError] = useState('');
   const [reviewError, setReviewError] = useState('');
@@ -25,6 +28,7 @@ export default function ProductPage() {
   const [quantity, setQuantity] = useState(1);
   const [missing, setMissing] = useState(false);
 
+  // The API has no single-product call, so find it in the catalog.
   const load = async () => {
     const [catalog, reviewRows] = await Promise.all([listInventory(), listReviews(id)]);
     const found = catalog.find((row) => row.id === id) ?? null;
@@ -75,6 +79,7 @@ export default function ProductPage() {
     }
   };
 
+  // Liking returns the updated review. Unliking returns nothing, so reload them all.
   const onLike = async (review: ProductReview) => {
     if (!isAuthenticated) {
       navigate('/login', { state: { from: `/catalog/${id}` } });

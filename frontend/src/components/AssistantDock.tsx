@@ -7,6 +7,7 @@ import { useAssistant } from '@/hooks/useAssistant';
 import { useAuth } from '@/hooks/useAuth';
 import styles from './assistantDock.module.css';
 
+/** The lamp icon used on the button and in the panel header. */
 function LampMark({ className }: { className: string }) {
   return (
     <svg className={className} viewBox="0 0 48 48" aria-hidden="true">
@@ -17,11 +18,16 @@ function LampMark({ className }: { className: string }) {
   );
 }
 
+/**
+ * The floating assistant button and the chat panel it opens. Customers see it on
+ * shop pages. It is hidden on the home, sign-in, and full assistant pages.
+ */
 export default function AssistantDock() {
   const location = useLocation();
   const { user } = useAuth();
   const { startVisit, startFresh, messages, isThinking } = useAssistant();
   const conversationStarted = messages.some((message) => message.role === 'user');
+  // The same handoff check as in AssistantChat.
   const handedOff = messages.some(
     (message) => message.role === 'assistant' && message.text.includes('Please call') && message.text.includes('mention session'),
   );
@@ -34,6 +40,7 @@ export default function AssistantDock() {
     || location.pathname === '/register'
   );
 
+  // Close the panel on hidden pages, so it does not reopen by itself later.
   useEffect(() => {
     if (hidden && open) {
       setOpen(false);

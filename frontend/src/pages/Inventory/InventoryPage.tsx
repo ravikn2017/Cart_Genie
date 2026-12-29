@@ -6,7 +6,9 @@ import type { InventoryItem } from '@/types/shop';
 import { dollarsToCents, formatCents } from '@/utils/money';
 import styles from './inventory.module.css';
 
+/** The product form's values. Price and stock are text while the user types. */
 interface Draft {
+  /** Set when editing. Missing for a new product. */
   id?: string;
   sku: string;
   name: string;
@@ -31,6 +33,7 @@ const emptyDraft = (): Draft => ({
   stock: '',
 });
 
+/** Where staff list, add, and edit products. The list loads a few at a time. */
 export default function InventoryPage() {
   const [items, setItems] = useState<InventoryItem[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -38,11 +41,14 @@ export default function InventoryPage() {
   const [busy, setBusy] = useState(false);
   const [hasMore, setHasMore] = useState(true);
   const [loading, setLoading] = useState(true);
+  // These are refs so that loadMore always reads their latest values.
   const offsetRef = useRef(0);
+  // Holds the whole list if the API ignores paging and returns everything at once.
   const shelfRef = useRef<InventoryItem[] | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const loadingRef = useRef(false);
 
+  // Load the next products, from the saved list if there is one or from the API.
   const loadMore = useCallback(async () => {
     if (loadingRef.current) {
       return;
@@ -70,6 +76,7 @@ export default function InventoryPage() {
       }
       offsetRef.current = start + batch.length;
       setItems((current) => (start === 0 ? batch : [...current, ...batch]));
+      // A full page suggests there is more. A short page is the last one.
       setHasMore(batch.length === PAGE_SIZE);
       setError('');
     } catch (err) {
@@ -81,6 +88,7 @@ export default function InventoryPage() {
     }
   }, []);
 
+  // Start the list again after a save.
   const reload = useCallback(async () => {
     shelfRef.current = null;
     offsetRef.current = 0;
@@ -93,6 +101,7 @@ export default function InventoryPage() {
     void loadMore();
   }, [loadMore]);
 
+  // Load more at the end of the list, with the same 80px rule as CatalogPage.
   useEffect(() => {
     if (!hasMore) {
       return;
@@ -114,6 +123,8 @@ export default function InventoryPage() {
     return () => window.removeEventListener('scroll', onScroll);
   }, [hasMore, loadMore, items.length]);
 
+  // Check the form, then create or update the product. The SKU is sent only for a
+  // new product, because it cannot change later.
   const save = async () => {
     if (!draft) {
       return;

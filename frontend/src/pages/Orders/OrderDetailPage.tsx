@@ -11,14 +11,17 @@ import { productImage } from '@/utils/images';
 import { formatCents, formatWhen, lineTotalCents, notifyMoneyMoved } from '@/utils/money';
 import styles from './orders.module.css';
 
+/** One order on its own page. Checkout and the wallet link here. */
 export default function OrderDetailPage() {
   const { id = '' } = useParams();
   const { user } = useAuth();
   const [order, setOrder] = useState<Order | null>(null);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [error, setError] = useState('');
+  // The action waiting for a yes in the dialog.
   const [pending, setPending] = useState<'pay' | 'cancel' | null>(null);
   const [busy, setBusy] = useState(false);
+  // Orders do not include photos, so look them up in the catalog.
   const inventoryById = useMemo(() => {
     const next = new Map<string, InventoryItem>();
     inventory.forEach((item) => next.set(item.id, item));
@@ -73,6 +76,8 @@ export default function OrderDetailPage() {
     return <p>Loading the order…</p>;
   }
 
+  // Only the customer who placed the order can pay or cancel it, and only while it
+  // is unpaid. Staff can view it.
   const owns = user?.id === order.userId;
   const unpaid = order.status === 'PENDING_PAYMENT';
 

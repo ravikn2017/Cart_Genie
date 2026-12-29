@@ -8,12 +8,14 @@ import { useCart } from '@/hooks/useCart';
 import { cartTotalCents, formatCents } from '@/utils/money';
 import styles from './cart.module.css';
 
+/** The cart: change quantities, remove items, and go to checkout. */
 export default function CartPage() {
   const { cart, isLoading, error, updateItem, removeItem } = useCart();
   const [actionError, setActionError] = useState('');
   const items = cart?.items ?? [];
   const total = cartTotalCents(items);
 
+  // Going below 1 removes the item.
   const changeQuantity = async (id: string, quantity: number) => {
     setActionError('');
     try {

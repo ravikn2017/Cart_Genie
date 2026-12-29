@@ -4,6 +4,7 @@ import { useAssistant } from '@/hooks/useAssistant';
 import { useAuth } from '@/hooks/useAuth';
 import styles from './assistant.module.css';
 
+/** The full-page assistant. It shows the same conversation as the floating dock. */
 export default function AssistantPage() {
   const { user } = useAuth();
   const { startVisit } = useAssistant();

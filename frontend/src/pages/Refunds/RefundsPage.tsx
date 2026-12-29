@@ -8,12 +8,19 @@ import type { Order, RefundRequest } from '@/types/shop';
 import { dollarsToCents, formatCents, formatWhen, lineTotalCents, notifyMoneyMoved, roleLabel, statusLabel } from '@/utils/money';
 import styles from './refunds.module.css';
 
+/** "queue" holds waiting requests. "decided" holds approved and rejected ones. */
 type QueueTab = 'queue' | 'decided';
 
+/**
+ * Where staff decide refund requests and file their own. Each card shows a short
+ * summary of the customer's refund history, with the full record under "More
+ * details".
+ */
 export default function RefundsPage() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [requests, setRequests] = useState<RefundRequest[]>([]);
   const [tab, setTab] = useState<QueueTab>('queue');
+  // The card with its details open. Only one is open at a time.
   const [openedId, setOpenedId] = useState<string | null>(null);
   const [orderId, setOrderId] = useState('');
   const [mode, setMode] = useState<'full' | 'partial'>('full');
@@ -47,6 +54,7 @@ export default function RefundsPage() {
     .slice()
     .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
 
+  // File a refund for a customer. Staff refunds are approved at once.
   const submit = async () => {
     if (reason.trim().length < 20) {
       setError('Write a reason of at least 20 characters.');
@@ -84,6 +92,7 @@ export default function RefundsPage() {
     }
   };
 
+  // Approve or reject a waiting request, then reload the list.
   const decide = async (id: string, approve: boolean) => {
     setError('');
     try {
@@ -312,6 +321,7 @@ export default function RefundsPage() {
   );
 }
 
+/** Names the role that filed a request. AGENT is the shop assistant. */
 function filerLabel(role: string): string {
   if (role === 'AGENT') {
     return 'Assistant';
@@ -319,6 +329,12 @@ function filerLabel(role: string): string {
   return roleLabel(role);
 }
 
+/**
+ * Finds the customer behind a request, who may not be the person who filed it.
+ *
+ * It uses the customer fields from the API. If they are missing, it falls back to
+ * the order's owner and shows a short id when the name is unknown.
+ */
 function customerOf(request: RefundRequest, ordersById: Map<string, Order>): { id: string; name: string; email: string } {
   const order = ordersById.get(request.orderId);
   const id = request.customerUserId || order?.userId || request.onBehalfOfUserId || request.requestedByUserId;
@@ -331,6 +347,11 @@ function customerOf(request: RefundRequest, ordersById: Map<string, Order>): { i
   };
 }
 
+/**
+ * Adds up a customer's refund record, so staff can spot unusual patterns.
+ *
+ * @param currentId the request on this card, left out of the earlier ones
+ */
 function customerHistory(
   requests: RefundRequest[],
   ordersById: Map<string, Order>,

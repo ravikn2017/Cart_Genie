@@ -1,3 +1,5 @@
+/* Styles for AdminPage, in the order of its tabs where possible. */
+
 .page {
   display: flex;
   flex-direction: column;
@@ -44,6 +46,7 @@
   color: var(--muted);
 }
 
+/* Policy tab. */
 .policy {
   display: flex;
   flex-direction: column;
@@ -72,6 +75,7 @@
   flex: 1;
 }
 
+/* Accounts tab. */
 .books {
   display: flex;
   flex-direction: column;
@@ -195,6 +199,7 @@
   text-align: right;
 }
 
+/* Audit tab. It shares turnsPane, turnFilters, and pager with the Turns tab. */
 .turnsPane {
   display: flex;
   flex-direction: column;
@@ -289,6 +294,7 @@
   }
 }
 
+/* The time filter. --turn-accent makes the date field match the buttons beside it. */
 .turnFilters {
   --turn-accent: var(--forest);
   display: flex;
@@ -348,6 +354,7 @@
   opacity: 0.9;
 }
 
+/* Tint the browser's black calendar icon gold so it shows on the dark theme. */
 :global(html[data-theme='dark']) .turnDate :global(input::-webkit-calendar-picker-indicator) {
   filter: invert(78%) sepia(41%) saturate(749%) hue-rotate(358deg) brightness(96%) contrast(91%);
 }
@@ -360,6 +367,7 @@
   color: var(--muted);
 }
 
+/* Turns tab. */
 .turns {
   display: grid;
   gap: 1rem;
@@ -379,6 +387,7 @@
   gap: 0.55rem;
 }
 
+/* The opened turn is rendered twice. Small screens show it inline and wide ones at the side. */
 .turnDetailInline {
   display: none;
 }
