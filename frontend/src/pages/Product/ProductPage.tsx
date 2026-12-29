@@ -18,8 +18,8 @@ export default function ProductPage() {
   const { addItem } = useCart();
   const [item, setItem] = useState<InventoryItem | null>(null);
   const [reviews, setReviews] = useState<ProductReview[]>([]);
-  // Likes made since the page opened. The API does not say which reviews this user
-  // liked earlier, so those still show "Like".
+  // Reviews marked useful since the page opened. The API calls these likes, and does not
+  // say which ones this user marked earlier, so those still show "Useful".
   const [liked, setLiked] = useState<Record<string, boolean>>({});
   const [error, setError] = useState('');
   const [reviewError, setReviewError] = useState('');
@@ -185,10 +185,10 @@ export default function ProductPage() {
             <article key={review.id} className={styles.review}>
               <Rating value={review.rating} readOnly size="small" />
               <p>{review.comment || 'No comment'}</p>
-              <p className={styles.muted}>{formatWhen(review.createdAt)} · {review.likeCount} likes</p>
+              <p className={styles.muted}>{formatWhen(review.createdAt)} · {review.likeCount} found this useful</p>
               <div className={styles.reviewActions}>
                 <Button size="small" onClick={() => void onLike(review)}>
-                  {liked[review.id] ? 'Unlike' : 'Like'}
+                  {liked[review.id] ? 'Undo useful' : 'Useful'}
                 </Button>
                 {user?.role === 'ADMIN' ? (
                   <Button size="small" color="error" onClick={() => void onDelete(review.id)}>

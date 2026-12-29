@@ -86,7 +86,13 @@ REFUND_TERMS = {
     "orderFollowUpLimit": 5,
     "unresolvedHandoffTurns": 3,
 }
-AGENT_POLICY = {**REFUND_TERMS, "autoRefundLimitPercent": 30, "agentRefundsEnabled": True}
+AGENT_POLICY = {
+    **REFUND_TERMS,
+    "autoRefundLimitPercent": 30,
+    "cleanRecordMinReviews": 3,
+    "cleanRecordMinRating": 4,
+    "agentRefundsEnabled": True,
+}
 
 def mug_line(line_id: str = LINE_A_ID, quantity: int = 1) -> dict:
     return {

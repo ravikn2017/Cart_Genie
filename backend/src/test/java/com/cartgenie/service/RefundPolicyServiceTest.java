@@ -14,17 +14,20 @@ import static org.mockito.Mockito.when;
 
 import com.cartgenie.dto.RefundPolicyResponse;
 import com.cartgenie.dto.UpdateRefundPolicyRequest;
+import com.cartgenie.entity.ProductReview;
 import com.cartgenie.entity.RefundPolicy;
 import com.cartgenie.entity.Role;
 import com.cartgenie.entity.User;
 import com.cartgenie.exception.AgentRefundsOffException;
 import com.cartgenie.exception.BadRequestException;
 import com.cartgenie.exception.ForbiddenException;
+import com.cartgenie.repository.ProductReviewRepository;
 import com.cartgenie.repository.RefundPolicyRepository;
 import com.cartgenie.security.CartGenieUserDetails;
 import com.cartgenie.security.CurrentUser;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -40,6 +43,9 @@ class RefundPolicyServiceTest {
     private RefundPolicyRepository refundPolicyRepository;
 
     @Mock
+    private ProductReviewRepository productReviewRepository;
+
+    @Mock
     private CurrentUser currentUser;
 
     @Mock
@@ -51,7 +57,7 @@ class RefundPolicyServiceTest {
 
     @BeforeEach
     void setUp() {
-        refundPolicyService = new RefundPolicyService(refundPolicyRepository, currentUser, auditService);
+        refundPolicyService = new RefundPolicyService(refundPolicyRepository, productReviewRepository, currentUser, auditService);
         actor = new User();
         actor.setId(UUID.randomUUID());
         actor.setEmail("admin@example.com");
@@ -67,6 +73,8 @@ class RefundPolicyServiceTest {
         policy.setRefundFollowUpLimit(5);
         policy.setOrderFollowUpLimit(5);
         policy.setUnresolvedHandoffTurns(3);
+        policy.setCleanRecordMinReviews(3);
+        policy.setCleanRecordMinRating(4);
         policy.setAgentRefundsEnabled(false);
         policy.setVersion(0);
         lenient().when(currentUser.requireUser()).thenReturn(actor);
@@ -95,6 +103,8 @@ class RefundPolicyServiceTest {
         assertEquals(5, adminView.refundFollowUpLimit());
         assertEquals(5, adminView.orderFollowUpLimit());
         assertEquals(3, adminView.unresolvedHandoffTurns());
+        assertEquals(3, adminView.cleanRecordMinReviews());
+        assertEquals(4, adminView.cleanRecordMinRating());
         assertEquals(false, adminView.agentRefundsEnabled());
         assertEquals(adminView, managerView);
     }
@@ -132,10 +142,10 @@ class RefundPolicyServiceTest {
     @Test
     void adminCanChangeTheRulesAndOmittedFieldsStay() {
         RefundPolicyResponse updated = refundPolicyService.update(
-                new UpdateRefundPolicyRequest(25, 14, false, 25, "Returns are accepted within fourteen days of payment.", 4, 6, 5)
+                new UpdateRefundPolicyRequest(25, 14, false, 25, "Returns are accepted within fourteen days of payment.", 4, 6, 5, 6, 3)
         );
         RefundPolicyResponse limitOnly = refundPolicyService.update(
-                new UpdateRefundPolicyRequest(0, null, null, null, null, null, null, null)
+                new UpdateRefundPolicyRequest(0, null, null, null, null, null, null, null, null, null)
         );
 
         assertEquals(25, updated.autoRefundLimitPercent());
@@ -146,6 +156,8 @@ class RefundPolicyServiceTest {
         assertEquals(4, updated.refundFollowUpLimit());
         assertEquals(6, updated.orderFollowUpLimit());
         assertEquals(5, updated.unresolvedHandoffTurns());
+        assertEquals(6, updated.cleanRecordMinReviews());
+        assertEquals(3, updated.cleanRecordMinRating());
         verify(auditService).record(
                 eq(actor),
                 eq(Role.ADMIN),
@@ -162,6 +174,8 @@ class RefundPolicyServiceTest {
         assertEquals(4, limitOnly.refundFollowUpLimit());
         assertEquals(6, limitOnly.orderFollowUpLimit());
         assertEquals(5, limitOnly.unresolvedHandoffTurns());
+        assertEquals(6, limitOnly.cleanRecordMinReviews());
+        assertEquals(3, limitOnly.cleanRecordMinRating());
     }
 
     @Test
@@ -170,7 +184,7 @@ class RefundPolicyServiceTest {
 
         assertThrows(
                 ForbiddenException.class,
-                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(25, null, null, null, null, null, null, null))
+                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(25, null, null, null, null, null, null, null, null, null))
         );
         assertEquals(0, policy.getAutoRefundLimitPercent());
         verify(refundPolicyRepository, never()).save(any());
@@ -180,11 +194,11 @@ class RefundPolicyServiceTest {
     void limitPercentOutsideZeroToOneHundredIsRejected() {
         assertThrows(
                 BadRequestException.class,
-                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(-1, null, null, null, null, null, null, null))
+                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(-1, null, null, null, null, null, null, null, null, null))
         );
         assertThrows(
                 BadRequestException.class,
-                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(101, null, null, null, null, null, null, null))
+                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(101, null, null, null, null, null, null, null, null, null))
         );
         assertEquals(0, policy.getAutoRefundLimitPercent());
         verify(refundPolicyRepository, never()).save(any());
@@ -209,11 +223,11 @@ class RefundPolicyServiceTest {
     void followUpLimitOutsideOneToTwentyIsRejected() {
         assertThrows(
                 BadRequestException.class,
-                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(null, null, null, null, null, 0, null, null))
+                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(null, null, null, null, null, 0, null, null, null, null))
         );
         assertThrows(
                 BadRequestException.class,
-                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(null, null, null, null, null, null, 21, null))
+                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(null, null, null, null, null, null, 21, null, null, null))
         );
         assertEquals(5, policy.getRefundFollowUpLimit());
         assertEquals(5, policy.getOrderFollowUpLimit());
@@ -224,14 +238,69 @@ class RefundPolicyServiceTest {
     void unresolvedHandoffTurnsOutsideTwoToFiveIsRejected() {
         assertThrows(
                 BadRequestException.class,
-                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(null, null, null, null, null, null, null, 1))
+                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(null, null, null, null, null, null, null, 1, null, null))
         );
         assertThrows(
                 BadRequestException.class,
-                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(null, null, null, null, null, null, null, 6))
+                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(null, null, null, null, null, null, null, 6, null, null))
         );
         assertEquals(3, policy.getUnresolvedHandoffTurns());
         verify(refundPolicyRepository, never()).save(any());
+    }
+
+    @Test
+    void cleanRecordValuesOutOfRangeAreRejected() {
+        assertThrows(
+                BadRequestException.class,
+                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(null, null, null, null, null, null, null, null, 101, null))
+        );
+        assertThrows(
+                BadRequestException.class,
+                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(null, null, null, null, null, null, null, null, null, 6))
+        );
+        assertEquals(3, policy.getCleanRecordMinReviews());
+        assertEquals(4, policy.getCleanRecordMinRating());
+        verify(refundPolicyRepository, never()).save(any());
+    }
+
+    @Test
+    void cleanRecordNeedsEnoughReviewsAndNoLowRating() {
+        assertEquals(false, cleanRecordWith(5, 5));
+        assertTrue(cleanRecordWith(5, 4, 5));
+        assertEquals(false, cleanRecordWith(5, 5, 5, 5, 3));
+
+        policy.setCleanRecordMinRating(3);
+        assertTrue(cleanRecordWith(5, 5, 5, 5, 3));
+
+        policy.setCleanRecordMinReviews(0);
+        assertEquals(false, cleanRecordWith(5, 5, 5));
+    }
+
+    @Test
+    void cleanRecordIgnoresTheCustomersOwnReview() {
+        UUID inventoryId = UUID.randomUUID();
+        ProductReview own = review(1);
+        when(productReviewRepository.findByInventoryItemId(inventoryId))
+                .thenReturn(List.of(review(5), review(4), review(5), own));
+
+        assertTrue(refundPolicyService.hasCleanRecord(inventoryId, own.getUser().getId()));
+        assertEquals(false, refundPolicyService.hasCleanRecord(inventoryId, UUID.randomUUID()));
+    }
+
+    private boolean cleanRecordWith(int... ratings) {
+        UUID inventoryId = UUID.randomUUID();
+        List<ProductReview> reviews = java.util.Arrays.stream(ratings).mapToObj(this::review).toList();
+        lenient().when(productReviewRepository.findByInventoryItemId(inventoryId)).thenReturn(reviews);
+        return refundPolicyService.hasCleanRecord(inventoryId, UUID.randomUUID());
+    }
+
+    private ProductReview review(int rating) {
+        User reviewer = new User();
+        reviewer.setId(UUID.randomUUID());
+        ProductReview review = new ProductReview();
+        review.setUser(reviewer);
+        review.setRating(rating);
+        return review;
     }
 
     @Test

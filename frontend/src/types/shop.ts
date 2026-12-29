@@ -152,6 +152,8 @@ export interface RefundPolicy {
   refundFollowUpLimit: number;
   orderFollowUpLimit: number;
   unresolvedHandoffTurns: number;
+  cleanRecordMinReviews: number;
+  cleanRecordMinRating: number;
   /** Whether the assistant may file new refunds. */
   agentRefundsEnabled: boolean;
 }

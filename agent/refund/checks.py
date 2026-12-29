@@ -563,6 +563,9 @@ def confirmation_reply(state: AgentState) -> str:
     text = f"partial refund of {amount} cents on {name}."
     if len(lines) > 1:
         text += " After this refund, no other refund is possible on this order."
+    offer = state.get("refund_offer") or {}
+    if offer.get("manager_only") and offer.get("order_item_id") == str((line or {}).get("id") or ""):
+        text += " A store manager will decide this request."
     return f"{text} Please confirm."
 
 

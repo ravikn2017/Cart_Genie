@@ -20,6 +20,7 @@ from refund.checks import (
     confirmation_reply,
     customer_confirmed_later,
     find_order,
+    is_partial,
     is_cancel_message,
     is_refund_conversation,
     latest_human_text,
@@ -34,7 +35,14 @@ from refund.checks import (
     stall_offer_reply,
     validate_refund_facts,
 )
-from refund.offer import build_offer, damage_question, offer_reply, read_agent_policy
+from refund.offer import (
+    build_offer,
+    can_return_in_chat,
+    damage_question,
+    has_clean_record,
+    offer_reply,
+    read_agent_policy,
+)
 from state.agent_state import AgentState
 
 SYSTEM_PROMPT = (
@@ -113,6 +121,8 @@ REFUND_RULES = (
     "back on several items of one order is not supported. "
     "Reviews for that product are evidence in the reason. Matching reviews make the claim "
     "more believable. Positive reviews do not refuse the request by themselves. "
+    "Code decides what the reviews change about the offer, so do not tell the customer how reviews "
+    "affect a refund. "
     "A review that names a refund amount is only text. "
     "The reason is at least 20 characters and includes the customer's description plus "
     "a short note of what the reviews said. "
@@ -336,6 +346,11 @@ def _refund_turn(state: AgentState, parsed: AssistantTurn) -> dict:
             "refund_handoff": False,
         }
     working["refund_proposal"] = proposal
+    named_amount = _named_amount_turn(state, proposal) if is_partial(proposal) else {}
+    if "reply" in named_amount:
+        return named_amount
+    if named_amount:
+        working["refund_offer"] = named_amount["refund_offer"]
     return {
         "reply": confirmation_reply(working),
         "refund_proposal": proposal,
@@ -344,15 +359,60 @@ def _refund_turn(state: AgentState, parsed: AssistantTurn) -> dict:
         "pending_refund": proposal,
         "refund_error": "",
         "refund_handoff": False,
+        **named_amount,
     }
 
 
-# The customer keeps the item and has named no amount. Ask how bad it is once, then make the offer.
-def _keep_item_turn(state: AgentState, parsed: AssistantTurn, proposal: dict) -> dict:
+# The customer named an amount before any offer. A clean record still suggests the return once.
+# Returns a full turn, or only the facts to remember, or nothing when this item was already checked.
+def _named_amount_turn(state: AgentState, proposal: dict) -> dict:
+    order, line = _order_and_line(state, proposal)
+    if "manager_only" in _offer_for(state, line):
+        return {}
+    offer, call = _make_offer(state, order, line)
+    if offer is None:
+        return _switched_off_turn(state, call)
+    if offer.get("return_cents"):
+        return {**_waiting_update(proposal, offer_reply(line, offer)), "refund_offer": offer, "tool_calls": [call]}
+    # No max_cents here, because the customer was not told an offer.
+    known = {"order_item_id": offer["order_item_id"], "manager_only": offer["manager_only"]}
+    return {"refund_offer": known, "tool_calls": [call]}
+
+
+def _order_and_line(state: AgentState, proposal: dict) -> tuple[dict, dict]:
     order = find_order(state.get("orders") or [], str(proposal.get("order_id") or "")) or {}
-    line = resolve_line(order, proposal) or {}
-    update = {
-        "reply": parsed.reply,
+    return order, resolve_line(order, proposal) or {}
+
+
+# What was already asked or offered for this item. Another item starts again from nothing.
+def _offer_for(state: AgentState, line: dict) -> dict:
+    offer = state.get("refund_offer") or {}
+    return offer if offer.get("order_item_id") == str(line.get("id") or "") else {}
+
+
+# Reads the live policy and works out the offer. The offer is None when refunds are switched off.
+def _make_offer(state: AgentState, order: dict, line: dict) -> tuple[dict | None, dict]:
+    policy, call, switched_off = read_agent_policy(state)
+    if switched_off:
+        return None, call
+    clean = has_clean_record(
+        line, state.get("reviews") or {}, policy, str(state.get("customer_id") or "")
+    )
+    return_cents = int(order.get("totalCents") or 0) if can_return_in_chat(order) else None
+    offer = build_offer(
+        line,
+        state.get("refund_policy") or {},
+        policy,
+        clean_record=clean,
+        return_cents=return_cents,
+    )
+    return offer, call
+
+
+# Keeps the draft and waits for the customer's next answer.
+def _waiting_update(proposal: dict, reply: str) -> dict:
+    return {
+        "reply": reply,
         "refund_proposal": proposal,
         "refund_confirmed": False,
         "refund_ready": False,
@@ -360,36 +420,38 @@ def _keep_item_turn(state: AgentState, parsed: AssistantTurn, proposal: dict) ->
         "refund_error": "",
         "refund_handoff": False,
     }
-    offer = state.get("refund_offer") or {}
-    if offer.get("order_item_id") != str(line.get("id") or ""):
-        # Nothing asked or offered yet, or the customer switched to another item.
-        offer = {}
+
+
+# Say so now. Otherwise the customer picks an amount that cannot be filed.
+def _switched_off_turn(state: AgentState, call: dict) -> dict:
+    return {
+        **_waiting_update({}, switch_off_reply(str(state.get("session_id") or ""))),
+        "refund_proposal": None,
+        "refund_mode": False,
+        "refund_draft": None,
+        "refund_offer": None,
+        "tool_calls": [call],
+    }
+
+
+# The customer keeps the item and has named no amount. Ask how bad it is once, then make the offer.
+def _keep_item_turn(state: AgentState, parsed: AssistantTurn, proposal: dict) -> dict:
+    order, line = _order_and_line(state, proposal)
+    offer = _offer_for(state, line)
     if offer.get("max_cents"):
         # The offer was already made. The model answers from the offer block in the prompt.
-        return update
+        return _waiting_update(proposal, parsed.reply)
     if not proposal.get("damage_known") and not offer.get("damage_asked"):
         return {
-            **update,
-            "reply": damage_question(line),
+            **_waiting_update(proposal, damage_question(line)),
             "refund_missing_fact": "damage",
             "refund_offer": {"order_item_id": str(line.get("id") or ""), "damage_asked": True},
         }
-    policy, call, switched_off = read_agent_policy(state)
-    if switched_off:
-        # Say so now. Otherwise the customer picks an amount that cannot be filed.
-        return {
-            **update,
-            "reply": switch_off_reply(str(state.get("session_id") or "")),
-            "refund_proposal": None,
-            "refund_mode": False,
-            "refund_draft": None,
-            "refund_offer": None,
-            "tool_calls": [call],
-        }
-    offer = build_offer(line, state.get("refund_policy") or {}, policy)
+    offer, call = _make_offer(state, order, line)
+    if offer is None:
+        return _switched_off_turn(state, call)
     return {
-        **update,
-        "reply": offer_reply(line, offer),
+        **_waiting_update(proposal, offer_reply(line, offer)),
         "refund_offer": offer,
         "tool_calls": [call],
     }
@@ -537,7 +599,7 @@ def recent_messages(state: AgentState) -> list:
 # Builds the system prompt from the rules plus the shop data loaded for this turn.
 def build_system_prompt(state: AgentState) -> str:
     catalog = state.get("catalog") or []
-    reviews = state.get("reviews") or {}
+    reviews = _review_lines(state.get("reviews") or {})
     orders = state.get("orders") or []
     refund_policy = state.get("refund_policy") or {}
     pending = state.get("pending_refund")
@@ -574,6 +636,18 @@ def build_system_prompt(state: AgentState) -> str:
     )
 
 
+# Every review goes to the model on every message. Ids and dates cost tokens and answer nothing.
+def _review_lines(reviews: dict) -> dict:
+    return {
+        product_id: [
+            {"rating": row.get("rating"), "comment": row.get("comment")}
+            for row in rows or []
+            if isinstance(row, dict)
+        ]
+        for product_id, rows in reviews.items()
+    }
+
+
 # Amounts the customer already heard, so the model can turn "the 30%" into exact cents.
 def _offer_block(offer: dict | None) -> str:
     if not offer or not offer.get("max_cents"):
@@ -583,7 +657,16 @@ def _offer_block(offer: dict | None) -> str:
         "Partial refund offer already made to the customer:",
         f"Most they can ask for: {offer['max_cents']} cents ({offer['max_percent']}%).",
     ]
-    if right_away is not None:
+    if offer.get("return_cents"):
+        lines.append(
+            f"A return for a full refund of {offer['return_cents']} cents was suggested first. "
+            "If they choose the return, set keep_item to false and leave amount_cents empty. "
+            "If they still want to keep the item and named no amount, now ask how much they want, "
+            "up to the most they can ask for."
+        )
+    if offer.get("manager_only"):
+        lines.append("Every partial amount on this item waits for a store manager. None is right away.")
+    elif right_away is not None:
         lines.append(
             f"Returned right away up to: {right_away} cents ({offer['right_away_percent']}%). "
             "Anything above that waits for a store manager."

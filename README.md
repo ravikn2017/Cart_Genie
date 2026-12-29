@@ -71,7 +71,7 @@ docker compose up -d
 mvn spring-boot:run
 ```
 
-Postgres listens on host port **5436** (database `cartgenie`, user `cartgenie`, password `cartgenie`). Flyway applies `V001` through `V018` on startup. The API is up when http://localhost:8095/actuator/health returns `{"status":"UP"}`.
+Postgres listens on host port **5436** (database `cartgenie`, user `cartgenie`, password `cartgenie`). Flyway applies `V001` through `V020` on startup. `V019` adds demo reviews from eight reviewer accounts that cannot log in. The API is up when http://localhost:8095/actuator/health returns `{"status":"UP"}`.
 
 ### 2. Agent
 
@@ -170,7 +170,7 @@ flowchart TD
   Partial --> Money
 ```
 
-Admin Policy sets the rules the assistant uses: `autoRefundLimitPercent` (default 0), `refundWindowDays` (default 30), `allowPartialRefund` (default true), `maxPartialPercent` (default 50), `customerTerms`, `refundFollowUpLimit` (default 5), `orderFollowUpLimit` (default 5), and `unresolvedHandoffTurns` (default 3, from 2 to 5). Customers read the public terms at Returns. A customer cannot read the staff refund-policy route.
+Admin Policy sets the rules the assistant uses: `autoRefundLimitPercent` (default 0), `refundWindowDays` (default 30), `allowPartialRefund` (default true), `maxPartialPercent` (default 50), `customerTerms`, `refundFollowUpLimit` (default 5), `orderFollowUpLimit` (default 5), `unresolvedHandoffTurns` (default 3, from 2 to 5), `cleanRecordMinReviews` (default 3, 0 turns the rule off), and `cleanRecordMinRating` (default 4). Customers read the public terms at Returns. A customer cannot read the staff refund-policy route.
 
 ## Shopping assistant
 
@@ -204,11 +204,11 @@ One chat turn:
 
 Conversation memory lasts for one visit and expires after 30 minutes idle (`SESSION_IDLE_SECONDS`, default `1800`). `POST /chat/end` drops the visit. An agent restart clears memory. CORS allows `http://localhost:5174` and `http://127.0.0.1:5174`.
 
-Hand off when the customer asks for a person, the ask is out of scope, the same need is unresolved after 3 assistant replies, frustration is flagged twice in a row, or shop data fails to load twice. During an active refund, out of scope, unresolved, and frustration do not hand off. Asking for a person, a repeated load error, or a stalled missing refund fact still can. The handoff text is filled by code with the customer's own words, what was tried, `SUPPORT_PHONE` (default `1-800-555-0199`), and the session id. After a handoff, later messages in that visit repeat the number and session id, and the model is not called again.
+Hand off when the customer asks for a person, the ask is out of scope, the same need is unresolved after `unresolvedHandoffTurns` messages in a row (admin policy, default 3), frustration is flagged twice in a row, or shop data fails to load twice. During an active refund, out of scope, unresolved, and frustration do not hand off. Asking for a person, a repeated load error, or a stalled missing refund fact still can. The handoff text is filled by code with the customer's own words, what was tried, `SUPPORT_PHONE` (default `1-800-555-0199`), and the session id. After a handoff, later messages in that visit repeat the number and session id, and the model is not called again.
 
 ### Refund path
 
-A refund-terms question ends at the reply. A refund request or a reported problem with an item turns on refund mode until the refund is filed, cancelled, or declined. When the customer keeps the item, the assistant asks how bad the problem is, then offers amounts from `autoRefundLimitPercent` and `maxPartialPercent`. When the order, product, full return or partial amount, and reason are known, the assistant restates them and waits for the customer to confirm on a later turn.
+A refund-terms question ends at the reply. A refund request or a reported problem with an item turns on refund mode until the refund is filed, cancelled, or declined. When the customer keeps the item, the assistant asks how bad the problem is, then offers amounts from `autoRefundLimitPercent` and `maxPartialPercent`. A product with a clean review record gets a different offer: a return for a full refund first, and any partial refund waits for a store manager. Java enforces that wait. When the order, product, full return or partial amount, and reason are known, the assistant restates them and waits for the customer to confirm on a later turn.
 
 Code then checks that the order is in this customer's loaded orders, the status is `PAID`, `createdAt` is within `refundWindowDays`, the product is named or the order has one line, the reason is at least 20 characters, and a partial amount is within the line total and `maxPartialPercent`. A failed check becomes a reply.
 

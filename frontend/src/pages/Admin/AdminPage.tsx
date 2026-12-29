@@ -44,6 +44,10 @@ const POLICY_HELP = {
     'How many times the assistant may re-ask the same missing refund detail before offering a person. After that offer, one more stall hands the chat off. Default 5.',
   orderFollowUps:
     'How many order clarifying turns a later order agent may take before handoff. Saved now; the shop assistant does not use it yet.',
+  cleanReviews:
+    'How many reviews a product needs before its record can count as clean. On a clean record the assistant suggests a return for a full refund, and any partial refund waits for a store manager. The customer’s own review is not counted. 0 turns this rule off. Default 3.',
+  cleanRating:
+    'The lowest rating a product with a clean record may have. One review below this gives the normal partial refund offer. From 1 to 5. Default 4.',
   unresolvedTurns:
     'How many messages in a row the assistant may leave unanswered before it hands the customer to a person. Refund chats use the refund follow-up limit instead. From 2 to 5. Default 3.',
   customerTerms:
@@ -204,6 +208,8 @@ export default function AdminPage() {
   const [refundFollowUps, setRefundFollowUps] = useState('');
   const [orderFollowUps, setOrderFollowUps] = useState('');
   const [unresolvedTurns, setUnresolvedTurns] = useState('');
+  const [cleanReviews, setCleanReviews] = useState('');
+  const [cleanRating, setCleanRating] = useState('');
   const [terms, setTerms] = useState('');
   const [agentRefundsEnabled, setAgentRefundsEnabled] = useState(false);
   const [switchReason, setSwitchReason] = useState('');
@@ -265,6 +271,8 @@ export default function AdminPage() {
     setRefundFollowUps(String(nextPolicy.refundFollowUpLimit));
     setOrderFollowUps(String(nextPolicy.orderFollowUpLimit));
     setUnresolvedTurns(String(nextPolicy.unresolvedHandoffTurns));
+    setCleanReviews(String(nextPolicy.cleanRecordMinReviews));
+    setCleanRating(String(nextPolicy.cleanRecordMinRating));
     setTerms(nextPolicy.customerTerms);
     setAgentRefundsEnabled(Boolean(nextPolicy.agentRefundsEnabled));
   };
@@ -344,6 +352,8 @@ export default function AdminPage() {
     const refundLimit = Number(refundFollowUps);
     const orderLimit = Number(orderFollowUps);
     const handoffTurns = Number(unresolvedTurns);
+    const minReviews = Number(cleanReviews);
+    const minRating = Number(cleanRating);
     if (!Number.isInteger(autoPercent) || autoPercent < 0 || autoPercent > 100) {
       setError('Enter an auto-refund percent from 0 to 100.');
       return;
@@ -372,6 +382,15 @@ export default function AdminPage() {
       setError('Enter unanswered turns before handoff from 2 to 5.');
       return;
     }
+    // An empty box becomes 0, which would silently turn the rule off.
+    if (cleanReviews.trim() === '' || !Number.isInteger(minReviews) || minReviews < 0 || minReviews > 100) {
+      setError('Enter clean record reviews from 0 to 100.');
+      return;
+    }
+    if (!Number.isInteger(minRating) || minRating < 1 || minRating > 5) {
+      setError('Enter a clean record lowest rating from 1 to 5.');
+      return;
+    }
     setError('');
     try {
       const next = await updateRefundPolicy({
@@ -383,6 +402,8 @@ export default function AdminPage() {
         refundFollowUpLimit: refundLimit,
         orderFollowUpLimit: orderLimit,
         unresolvedHandoffTurns: handoffTurns,
+        cleanRecordMinReviews: minReviews,
+        cleanRecordMinRating: minRating,
       });
       showPolicy(next);
       setNotice('Refund rules saved. Staff refunds do not use them.');
@@ -685,7 +706,7 @@ export default function AdminPage() {
           <p>
             These rules apply to assistant refunds. Staff refunds ignore them.
             {policy
-              ? ` Current limit ${policy.autoRefundLimitPercent}% of item value, window ${policy.refundWindowDays} days, partial refunds ${policy.allowPartialRefund ? 'allowed' : 'off'}, max partial ${policy.maxPartialPercent}%, refund follow-ups ${policy.refundFollowUpLimit}, order follow-ups ${policy.orderFollowUpLimit}, unanswered turns before handoff ${policy.unresolvedHandoffTurns}. Assistant refunds are ${policy.agentRefundsEnabled ? 'on' : 'off'}.`
+              ? ` Current limit ${policy.autoRefundLimitPercent}% of item value, window ${policy.refundWindowDays} days, partial refunds ${policy.allowPartialRefund ? 'allowed' : 'off'}, max partial ${policy.maxPartialPercent}%, refund follow-ups ${policy.refundFollowUpLimit}, order follow-ups ${policy.orderFollowUpLimit}, unanswered turns before handoff ${policy.unresolvedHandoffTurns}, clean record ${policy.cleanRecordMinReviews > 0 ? `${policy.cleanRecordMinReviews}+ reviews with none below ${policy.cleanRecordMinRating} stars` : 'rule off'}. Assistant refunds are ${policy.agentRefundsEnabled ? 'on' : 'off'}.`
               : ''}
           </p>
           <PolicyField label="Assistant refunds" help={POLICY_HELP.agentRefunds}>
@@ -747,6 +768,22 @@ export default function AdminPage() {
                 label="Unanswered turns before handoff (2 to 5)"
                 value={unresolvedTurns}
                 onChange={(event) => setUnresolvedTurns(event.target.value)}
+              />
+            </PolicyField>
+            <PolicyField label="Clean record reviews" help={POLICY_HELP.cleanReviews}>
+              <TextField
+                size="small"
+                label="Clean record: minimum reviews (0 = off)"
+                value={cleanReviews}
+                onChange={(event) => setCleanReviews(event.target.value)}
+              />
+            </PolicyField>
+            <PolicyField label="Clean record lowest rating" help={POLICY_HELP.cleanRating}>
+              <TextField
+                size="small"
+                label="Clean record: lowest rating (1 to 5)"
+                value={cleanRating}
+                onChange={(event) => setCleanRating(event.target.value)}
               />
             </PolicyField>
           </div>

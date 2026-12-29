@@ -3,12 +3,14 @@ package com.cartgenie.service;
 import com.cartgenie.dto.PublicRefundPolicyResponse;
 import com.cartgenie.dto.RefundPolicyResponse;
 import com.cartgenie.dto.UpdateRefundPolicyRequest;
+import com.cartgenie.entity.ProductReview;
 import com.cartgenie.entity.RefundPolicy;
 import com.cartgenie.entity.Role;
 import com.cartgenie.entity.User;
 import com.cartgenie.exception.AgentRefundsOffException;
 import com.cartgenie.exception.BadRequestException;
 import com.cartgenie.exception.ForbiddenException;
+import com.cartgenie.repository.ProductReviewRepository;
 import com.cartgenie.repository.RefundPolicyRepository;
 import com.cartgenie.security.CurrentUser;
 import com.cartgenie.security.Roles;
@@ -16,6 +18,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,15 +32,18 @@ public class RefundPolicyService {
     private static final Short POLICY_ID = RefundPolicy.SINGLETON_ID;
 
     private final RefundPolicyRepository refundPolicyRepository;
+    private final ProductReviewRepository productReviewRepository;
     private final CurrentUser currentUser;
     private final AuditService auditService;
 
     public RefundPolicyService(
             RefundPolicyRepository refundPolicyRepository,
+            ProductReviewRepository productReviewRepository,
             CurrentUser currentUser,
             AuditService auditService
     ) {
         this.refundPolicyRepository = refundPolicyRepository;
+        this.productReviewRepository = productReviewRepository;
         this.currentUser = currentUser;
         this.auditService = auditService;
     }
@@ -157,6 +163,20 @@ public class RefundPolicyService {
             }
             noteChange(changes, "unresolvedHandoffTurns", policy.getUnresolvedHandoffTurns(), request.unresolvedHandoffTurns());
             policy.setUnresolvedHandoffTurns(request.unresolvedHandoffTurns());
+        }
+        if (request.cleanRecordMinReviews() != null) {
+            if (request.cleanRecordMinReviews() < 0 || request.cleanRecordMinReviews() > 100) {
+                throw new BadRequestException("Clean record reviews must be between 0 and 100");
+            }
+            noteChange(changes, "cleanRecordMinReviews", policy.getCleanRecordMinReviews(), request.cleanRecordMinReviews());
+            policy.setCleanRecordMinReviews(request.cleanRecordMinReviews());
+        }
+        if (request.cleanRecordMinRating() != null) {
+            if (request.cleanRecordMinRating() < 1 || request.cleanRecordMinRating() > 5) {
+                throw new BadRequestException("Clean record rating must be between 1 and 5");
+            }
+            noteChange(changes, "cleanRecordMinRating", policy.getCleanRecordMinRating(), request.cleanRecordMinRating());
+            policy.setCleanRecordMinRating(request.cleanRecordMinRating());
         }
         RefundPolicy saved = refundPolicyRepository.save(policy);
         if (!changes.isEmpty()) {
@@ -311,6 +331,28 @@ public class RefundPolicyService {
         }
     }
 
+    /**
+     * Tells whether a product has enough reviews and none below the policy's rating. The customer's
+     * own review is left out, so nobody can change the answer for their own refund by reviewing.
+     *
+     * @param inventoryId product id
+     * @param customerId customer asking for the refund
+     * @return true when the record is clean. Always false when the rule is switched off
+     * @throws IllegalStateException if the policy row was not seeded
+     */
+    @Transactional(readOnly = true)
+    public boolean hasCleanRecord(UUID inventoryId, UUID customerId) {
+        RefundPolicy policy = load();
+        if (policy.getCleanRecordMinReviews() <= 0) {
+            return false;
+        }
+        List<ProductReview> others = productReviewRepository.findByInventoryItemId(inventoryId).stream()
+                .filter(review -> !review.getUser().getId().equals(customerId))
+                .toList();
+        return others.size() >= policy.getCleanRecordMinReviews()
+                && others.stream().allMatch(review -> review.getRating() >= policy.getCleanRecordMinRating());
+    }
+
     private boolean allFieldsMissing(UpdateRefundPolicyRequest request) {
         return request.autoRefundLimitPercent() == null
                 && request.refundWindowDays() == null
@@ -319,7 +361,9 @@ public class RefundPolicyService {
                 && request.customerTerms() == null
                 && request.refundFollowUpLimit() == null
                 && request.orderFollowUpLimit() == null
-                && request.unresolvedHandoffTurns() == null;
+                && request.unresolvedHandoffTurns() == null
+                && request.cleanRecordMinReviews() == null
+                && request.cleanRecordMinRating() == null;
     }
 
     private void requireAdmin() {

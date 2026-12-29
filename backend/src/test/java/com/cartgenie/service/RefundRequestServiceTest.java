@@ -428,6 +428,34 @@ class RefundRequestServiceTest {
     }
 
     @Test
+    void agentPartialOnACleanRecordWaitsEvenInsideThePercent() {
+        actor.setRole(Role.AGENT);
+        Order order = paidOrder(5_000, actor);
+        InventoryItem item = item(10, 5_000);
+        OrderItem line = line(order, item, 1);
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(orderItemRepository.findByIdAndOrderId(line.getId(), orderId)).thenReturn(Optional.of(line));
+        lenient().when(refundPolicyService.withinAutoRefundLimit(5_000, 1_000)).thenReturn(true);
+        when(refundPolicyService.hasCleanRecord(item.getId(), actor.getId())).thenReturn(true);
+
+        RefundRequestResponse response = refundRequestService.file(
+                orderId,
+                new CreateRefundRequest(REASON, line.getId(), 1_000L)
+        );
+
+        assertEquals(RefundRequestStatus.PENDING_APPROVAL, response.status());
+        verify(ledgerService, never()).transfer(any(), any(), anyLong(), any(), any());
+        verify(auditService).record(
+                eq(actor),
+                eq(Role.AGENT),
+                eq(AuditService.REFUND_REQUESTED),
+                eq("REFUND_REQUEST"),
+                any(UUID.class),
+                contains("cleanRecord=true")
+        );
+    }
+
+    @Test
     void agentCannotRefundAnotherCustomersOrder() {
         actor.setRole(Role.AGENT);
         User owner = user(Role.CUSTOMER);
