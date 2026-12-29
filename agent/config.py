@@ -13,16 +13,17 @@ from dotenv import load_dotenv
 # This file is agent/config.py. One parent up is the repo root.
 ROOT_ENV = Path(__file__).resolve().parents[1] / ".env"
 
-# Local default. Java must use the same JWT_SECRET, or tokens will not verify.
-DEFAULT_JWT_SECRET = "cartgenie-local-dev-jwt-secret-key-32b"
 DEFAULT_JAVA_API_BASE_URL = "http://127.0.0.1:8095"
 # 30 minutes with no chat ends the in-memory session.
 DEFAULT_SESSION_IDLE_SECONDS = 1800
 DEFAULT_SUPPORT_PHONE = "1-800-555-0199"
 # The assistant sends only this many recent messages to the model.
 MAX_MODEL_MESSAGES = 20
-# After this many unanswered turns, the graph hands off to a person.
+# Unanswered turns in a row before a handoff. The admin policy sets the live value.
+# This default is used when the policy could not be read or the value is out of range.
 UNRESOLVED_HANDOFF_TURNS = 3
+MIN_UNRESOLVED_HANDOFF_TURNS = 2
+MAX_UNRESOLVED_HANDOFF_TURNS = 5
 # Two frustrated turns in a row hand off.
 FRUSTRATION_HANDOFF_COUNT = 2
 # Two shop-load failures hand off.
@@ -34,11 +35,26 @@ def load_env() -> None:
     load_dotenv(ROOT_ENV)
 
 
-# Used to verify the customer token and to sign the short AGENT token.
-def jwt_secret() -> str:
+# Full path to the public key. The agent can check a token. It cannot sign one.
+def jwt_public_key_path() -> str:
     load_env()
-    secret = os.getenv("JWT_SECRET", DEFAULT_JWT_SECRET).strip()
-    return secret or DEFAULT_JWT_SECRET
+    return os.getenv("JWT_PUBLIC_KEY_PATH", "").strip().strip('"').strip("'")
+
+
+# PEM text of the public key. A missing path or file stops the caller.
+def jwt_public_key() -> str:
+    path = jwt_public_key_path()
+    if not path:
+        raise RuntimeError("JWT_PUBLIC_KEY_PATH is required")
+    file = Path(path)
+    if not file.is_file():
+        raise RuntimeError(f"JWT_PUBLIC_KEY_PATH file is missing: {file}")
+    return file.read_text(encoding="utf-8")
+
+
+# Stops startup when the public key is missing. Chat cannot check a login without it.
+def require_jwt_public_key() -> None:
+    jwt_public_key()
 
 
 # Java API address. Trailing slash is removed so paths can start with /.
@@ -52,6 +68,12 @@ def java_api_base_url() -> str:
 def agent_recorder_key() -> str:
     load_env()
     return os.getenv("AGENT_RECORDER_KEY", "").strip().strip('"').strip("'")
+
+
+# Sent as X-Agent-Exchange-Key when asking Java for an AGENT token. Empty if unset.
+def agent_exchange_key() -> str:
+    load_env()
+    return os.getenv("AGENT_EXCHANGE_KEY", "").strip().strip('"').strip("'")
 
 
 # Idle limit for session_store. A bad or non-positive value falls back to 30 minutes.

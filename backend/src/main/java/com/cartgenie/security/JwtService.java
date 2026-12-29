@@ -4,16 +4,22 @@ import com.cartgenie.config.JwtProperties;
 import com.cartgenie.entity.Role;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.security.Keys;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.PrivateKey;
+import java.security.PublicKey;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.Date;
 import java.util.HexFormat;
 import java.util.UUID;
-import javax.crypto.SecretKey;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.converter.RsaKeyConverters;
 import org.springframework.stereotype.Service;
 
 /**
@@ -25,12 +31,34 @@ import org.springframework.stereotype.Service;
 @Service
 public class JwtService {
 
-    private final JwtProperties jwtProperties;
-    private final SecretKey secretKey;
+    /** Lifetime of an AGENT token. Five minutes is enough to file one refund. */
+    public static final long AGENT_TOKEN_SECONDS = 300;
+    /** Audience required on every AGENT token. */
+    public static final String AGENT_AUDIENCE = "refund-mcp";
 
+    private final JwtProperties jwtProperties;
+    private final PrivateKey privateKey;
+    private final PublicKey publicKey;
+
+    @Autowired
     public JwtService(JwtProperties jwtProperties) {
         this.jwtProperties = jwtProperties;
-        this.secretKey = Keys.hmacShaKeyFor(jwtProperties.secret().getBytes(StandardCharsets.UTF_8));
+        this.privateKey = loadPrivateKey(jwtProperties.privateKeyPath());
+        this.publicKey = loadPublicKey(jwtProperties.publicKeyPath());
+    }
+
+    /**
+     * Builds a service from keys already in memory. Tests use this so they do not read the real
+     * key files.
+     *
+     * @param privateKey signing key
+     * @param publicKey checking key
+     * @param jwtProperties expiry settings. The key paths are ignored
+     */
+    public JwtService(PrivateKey privateKey, PublicKey publicKey, JwtProperties jwtProperties) {
+        this.jwtProperties = jwtProperties;
+        this.privateKey = privateKey;
+        this.publicKey = publicKey;
     }
 
     /**
@@ -51,8 +79,38 @@ public class JwtService {
                 .claim("role", role.name())
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(expiry))
-                .signWith(secretKey)
+                .signWith(privateKey, Jwts.SIG.RS256)
                 .compact();
+    }
+
+    /**
+     * Creates a 5-minute AGENT token for the customer named on the login token.
+     *
+     * @param userId customer id stored in the {@code userId} claim
+     * @param email customer email stored as the subject
+     * @return the signed JWT
+     */
+    public String generateAgentToken(UUID userId, String email) {
+        Instant now = Instant.now();
+        Instant expiry = now.plusSeconds(AGENT_TOKEN_SECONDS);
+        return Jwts.builder()
+                .subject(email)
+                .claim("userId", userId.toString())
+                .claim("role", Role.AGENT.name())
+                .audience().add(AGENT_AUDIENCE).and()
+                .issuedAt(Date.from(now))
+                .expiration(Date.from(expiry))
+                .signWith(privateKey, Jwts.SIG.RS256)
+                .compact();
+    }
+
+    /**
+     * Works out when an AGENT token issued now will expire.
+     *
+     * @return the expiry time
+     */
+    public Instant agentTokenExpiresAt() {
+        return Instant.now().plusSeconds(AGENT_TOKEN_SECONDS);
     }
 
     /**
@@ -166,9 +224,9 @@ public class JwtService {
     }
 
     /**
-     * Applies extra checks to AGENT tokens. The Python agent signs these itself for one customer,
-     * so the audience must be {@code refund-mcp} and the user id must match the loaded user. Tokens
-     * with any other role pass.
+     * Applies extra checks to AGENT tokens. Java issues these for one customer, so the audience
+     * must be {@code refund-mcp} and the user id must match the loaded user. Tokens with any other
+     * role pass.
      *
      * @param token signed JWT
      * @param loadedUserId id of the user found by the token's email
@@ -181,7 +239,7 @@ public class JwtService {
         }
         String audience = extractAudience(token);
         String userId = extractUserId(token);
-        return "refund-mcp".equals(audience)
+        return AGENT_AUDIENCE.equals(audience)
                 && userId != null
                 && loadedUserId != null
                 && loadedUserId.toString().equals(userId);
@@ -189,9 +247,52 @@ public class JwtService {
 
     private Claims parseClaims(String token) {
         return Jwts.parser()
-                .verifyWith(secretKey)
+                .verifyWith(publicKey)
                 .build()
                 .parseSignedClaims(token)
                 .getPayload();
+    }
+
+    private static PrivateKey loadPrivateKey(String path) {
+        Path file = requireKeyFile(path, "JWT_PRIVATE_KEY_PATH");
+        try (InputStream in = Files.newInputStream(file)) {
+            PrivateKey key = RsaKeyConverters.pkcs8().convert(in);
+            if (key == null) {
+                throw new IllegalStateException("JWT private key could not be read. Use a PKCS#8 PEM (BEGIN PRIVATE KEY).");
+            }
+            return key;
+        } catch (IOException | RuntimeException ex) {
+            throw new IllegalStateException(
+                    "JWT private key could not be read. Use a PKCS#8 PEM (BEGIN PRIVATE KEY).",
+                    ex
+            );
+        }
+    }
+
+    private static PublicKey loadPublicKey(String path) {
+        Path file = requireKeyFile(path, "JWT_PUBLIC_KEY_PATH");
+        try (InputStream in = Files.newInputStream(file)) {
+            PublicKey key = RsaKeyConverters.x509().convert(in);
+            if (key == null) {
+                throw new IllegalStateException("JWT public key could not be read. Use an X.509 PEM (BEGIN PUBLIC KEY).");
+            }
+            return key;
+        } catch (IOException | RuntimeException ex) {
+            throw new IllegalStateException(
+                    "JWT public key could not be read. Use an X.509 PEM (BEGIN PUBLIC KEY).",
+                    ex
+            );
+        }
+    }
+
+    private static Path requireKeyFile(String path, String setting) {
+        if (path == null || path.isBlank()) {
+            throw new IllegalStateException(setting + " is required");
+        }
+        Path file = Path.of(path.trim());
+        if (!Files.isRegularFile(file)) {
+            throw new IllegalStateException(setting + " file is missing: " + file);
+        }
+        return file;
     }
 }

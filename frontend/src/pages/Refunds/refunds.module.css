@@ -24,8 +24,7 @@
   align-items: start;
 }
 
-.lead,
-.card p {
+.lead {
   color: var(--muted);
   line-height: 1.45;
 }
@@ -55,35 +54,181 @@
   gap: 0.7rem;
 }
 
-@media (max-width: 900px) {
-  .layout,
-  .pair {
-    grid-template-columns: 1fr;
-  }
-}
-
 .card {
   display: flex;
-  justify-content: space-between;
-  gap: 1rem;
-  align-items: center;
-  flex-wrap: wrap;
-  padding: 1rem 1.1rem;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.8rem 1rem 0.85rem;
   border-radius: 20px;
   background: var(--surface);
   border: 1px solid var(--line);
 }
 
+.cardHead {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: flex-start;
+}
+
 .card h2 {
-  margin: 0 0 0.3rem;
-  font-size: 1.25rem;
+  margin: 0;
+  font-size: 1.15rem;
 }
 
-.card p {
-  margin: 0.15rem 0;
+.summary,
+.kind,
+.label,
+.emptyHistory,
+.reasonPreview,
+.reasonOpen {
+  margin: 0.15rem 0 0;
+  color: var(--muted);
+  line-height: 1.4;
 }
 
+.summary {
+  color: var(--ink);
+}
+
+.reasonPreview,
+.reasonOpen {
+  color: var(--ink);
+}
+
+.reasonPreview {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.detailsToggle {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--copper);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.details {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid var(--line);
+}
+
+.label {
+  margin: 0 0 0.4rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: 0.72rem;
+}
+
+.headActions,
 .actions {
   display: flex;
   gap: 0.4rem;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.65rem 1rem;
+  margin: 0;
+}
+
+.facts div {
+  min-width: 0;
+}
+
+.facts dt {
+  color: var(--muted);
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.facts dd {
+  margin: 0.15rem 0 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+.stats div {
+  padding: 0.55rem 0.5rem;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--chip) 80%, transparent);
+  text-align: center;
+}
+
+.stats strong {
+  display: block;
+  color: var(--ink);
+  font-size: 0.98rem;
+}
+
+.stats span {
+  display: block;
+  margin-top: 0.15rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.history table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.history th,
+.history td {
+  padding: 0.4rem 0.35rem;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  font-size: 0.88rem;
+}
+
+.history th {
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 0.75rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.history td {
+  color: var(--ink);
+}
+
+@media (max-width: 900px) {
+  .layout,
+  .pair,
+  .facts {
+    grid-template-columns: 1fr;
+  }
+
+  .cardHead {
+    flex-direction: column;
+  }
+
+  .headActions {
+    justify-content: flex-start;
+  }
+
+  .stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }

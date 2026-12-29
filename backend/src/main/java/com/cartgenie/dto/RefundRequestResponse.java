@@ -33,6 +33,9 @@ import java.util.stream.Collectors;
  * @param decidedAt when it was decided, or null while waiting
  * @param orderStatus current status of the order
  * @param refundedCents amount returned on the order in cents
+ * @param customerUserId customer who owns the order
+ * @param customerName name of that customer
+ * @param customerEmail email of that customer
  */
 public record RefundRequestResponse(
         UUID id,
@@ -52,7 +55,10 @@ public record RefundRequestResponse(
         Instant createdAt,
         Instant decidedAt,
         OrderStatus orderStatus,
-        long refundedCents
+        long refundedCents,
+        UUID customerUserId,
+        String customerName,
+        String customerEmail
 ) {
 
     /**
@@ -77,6 +83,7 @@ public record RefundRequestResponse(
         User requestedBy = row.getRequestedBy();
         User decidedBy = row.getDecidedBy();
         User onBehalfOf = row.getOnBehalfOf();
+        User customer = order.getUser();
         return new RefundRequestResponse(
                 row.getId(),
                 order.getId(),
@@ -95,7 +102,10 @@ public record RefundRequestResponse(
                 row.getCreatedAt(),
                 row.getDecidedAt(),
                 order.getStatus(),
-                order.getRefundedCents()
+                order.getRefundedCents(),
+                customer.getId(),
+                customer.getName(),
+                customer.getEmail()
         );
     }
 

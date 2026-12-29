@@ -165,6 +165,7 @@ public class RefundRequestService {
 
     /** Files a refund for the customer named on the AGENT token, following the refund policy. */
     private RefundRequestResponse fileForAgent(UUID orderId, CreateRefundRequest request) {
+        refundPolicyService.assertAgentRefundsEnabled();
         User customer = currentUser.requireUser();
         if (actingRole() != Role.AGENT) {
             throw new ForbiddenException("Agent role required");

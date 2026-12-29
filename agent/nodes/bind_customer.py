@@ -7,7 +7,7 @@ The graph runs `bind_customer` first. `app/main.py` also calls
 import jwt
 from langchain_core.messages import AIMessage
 
-from config import jwt_secret
+from config import jwt_public_key
 from state.agent_state import AgentState
 
 # Shown when the token is missing, expired, not a customer, or has no user id.
@@ -30,18 +30,18 @@ def bind_customer(state: AgentState) -> dict:
     return {"customer_id": customer_id}
 
 
-# Accepts only a current HS256 customer token. Any other token is treated as signed out.
+# Accepts only a current RS256 customer token. Any other token is treated as signed out.
 def _customer_id_from_token(token: str) -> str:
     if not token:
         return ""
     try:
         claims = jwt.decode(
             token,
-            jwt_secret(),
-            algorithms=["HS256"],
+            jwt_public_key(),
+            algorithms=["RS256"],
             options={"require": ["exp"]},
         )
-    except jwt.PyJWTError:
+    except (jwt.PyJWTError, RuntimeError, OSError):
         return ""
 
     # Admin and store-manager tokens are valid for the shop API. This assistant is for customers.

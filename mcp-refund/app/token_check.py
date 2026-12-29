@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 import jwt
 
@@ -9,11 +10,14 @@ class TokenRefused(Exception):
     """The AGENT token cannot be used. The message must not include the token."""
 
 
-def jwt_secret() -> str:
-    secret = os.environ.get("JWT_SECRET", "").strip()
-    if not secret:
-        raise TokenRefused("JWT secret is missing")
-    return secret
+def jwt_public_key() -> str:
+    path = os.environ.get("JWT_PUBLIC_KEY_PATH", "").strip()
+    if not path:
+        raise TokenRefused("JWT public key is missing")
+    file = Path(path)
+    if not file.is_file():
+        raise TokenRefused("JWT public key is missing")
+    return file.read_text(encoding="utf-8")
 
 
 def check_agent_token(token: str | None) -> dict:
@@ -22,8 +26,8 @@ def check_agent_token(token: str | None) -> dict:
     try:
         claims = jwt.decode(
             str(token).strip(),
-            jwt_secret(),
-            algorithms=["HS256"],
+            jwt_public_key(),
+            algorithms=["RS256"],
             audience=AGENT_AUDIENCE,
             options={"require": ["exp", "sub"]},
         )

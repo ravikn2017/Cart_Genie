@@ -14,6 +14,8 @@ import com.cartgenie.entity.RefundPolicy;
  * @param customerTerms terms text shown to customers
  * @param refundFollowUpLimit follow-up limit for refund chats, applied by the Python agent
  * @param orderFollowUpLimit follow-up limit for order chats, applied by the Python agent
+ * @param unresolvedHandoffTurns unanswered chat turns before a handoff, applied by the Python agent
+ * @param agentRefundsEnabled whether the assistant may file new refunds
  */
 public record RefundPolicyResponse(
         int autoRefundLimitPercent,
@@ -22,7 +24,9 @@ public record RefundPolicyResponse(
         int maxPartialPercent,
         String customerTerms,
         int refundFollowUpLimit,
-        int orderFollowUpLimit
+        int orderFollowUpLimit,
+        int unresolvedHandoffTurns,
+        boolean agentRefundsEnabled
 ) {
 
     /**
@@ -39,7 +43,9 @@ public record RefundPolicyResponse(
                 policy.getMaxPartialPercent(),
                 policy.getCustomerTerms(),
                 policy.getRefundFollowUpLimit(),
-                policy.getOrderFollowUpLimit()
+                policy.getOrderFollowUpLimit(),
+                policy.getUnresolvedHandoffTurns(),
+                policy.isAgentRefundsEnabled()
         );
     }
 }

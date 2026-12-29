@@ -30,10 +30,14 @@ app:
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5174,http://localhost:5173,http://localhost:3000}
   jwt:
-    # Local default only. Override with JWT_SECRET outside this machine.
-    secret: ${JWT_SECRET:cartgenie-local-dev-jwt-secret-key-32b}
+    # Full paths. Java starts in backend/, so a relative path would miss the files.
+    private-key-path: ${JWT_PRIVATE_KEY_PATH:}
+    public-key-path: ${JWT_PUBLIC_KEY_PATH:}
     access-token-expiration-minutes: ${JWT_ACCESS_EXPIRATION_MINUTES:15}
     refresh-token-expiration-days: ${JWT_REFRESH_EXPIRATION_DAYS:7}
+  audit:
+    # False or missing keeps audit deletes refused. Set true only on this machine.
+    delete-allowed: ${AUDIT_DELETE_ALLOWED:false}
   admin:
     # Local Postman admin. Created on startup when the email is missing.
     email: ${ADMIN_EMAIL:admin@cartgenie.local}
@@ -47,6 +51,9 @@ app:
   agent-recorder:
     # No default. A missing or blank key refuses every record post.
     key: ${AGENT_RECORDER_KEY:}
+  agent-exchange:
+    # No default. A missing or blank key issues no AGENT tokens.
+    key: ${AGENT_EXCHANGE_KEY:}
 
 management:
   endpoints:

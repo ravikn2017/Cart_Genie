@@ -1,5 +1,6 @@
 package com.cartgenie.controller;
 
+import com.cartgenie.dto.AgentTokenResponse;
 import com.cartgenie.dto.AuthResponse;
 import com.cartgenie.dto.LoginRequest;
 import com.cartgenie.dto.RefreshTokenRequest;
@@ -16,6 +17,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -73,6 +75,22 @@ public class AuthController {
     @Operation(summary = "Rotate the refresh token and issue a new access token")
     public ResponseEntity<AuthResponse> refresh(@Valid @RequestBody RefreshTokenRequest request) {
         return ResponseEntity.ok(authService.refresh(request));
+    }
+
+    /**
+     * Issues a 5-minute AGENT token. The customer JWT names the refund. The exchange key proves
+     * the assistant is asking. There is no request body.
+     *
+     * @param exchangeKey service key from {@code X-Agent-Exchange-Key}
+     * @return the AGENT token and its expiry
+     */
+    @PostMapping("/agent-token")
+    @PreAuthorize("isAuthenticated()")
+    @Operation(summary = "Issue a 5-minute AGENT token for the signed-in customer")
+    public AgentTokenResponse agentToken(
+            @RequestHeader(value = "X-Agent-Exchange-Key", required = false) String exchangeKey
+    ) {
+        return authService.issueAgentToken(exchangeKey);
     }
 
     /**

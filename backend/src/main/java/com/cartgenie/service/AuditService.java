@@ -33,6 +33,8 @@ public class AuditService {
     public static final String REVIEW_DELETED = "REVIEW_DELETED";
     public static final String ROLE_CHANGED = "ROLE_CHANGED";
     public static final String FUNDS_ADDED = "FUNDS_ADDED";
+    public static final String AGENT_REFUNDS_SWITCHED = "AGENT_REFUNDS_SWITCHED";
+    public static final String REFUND_POLICY_CHANGED = "REFUND_POLICY_CHANGED";
 
     private final AuditLogRepository auditLogRepository;
     private final CurrentUser currentUser;

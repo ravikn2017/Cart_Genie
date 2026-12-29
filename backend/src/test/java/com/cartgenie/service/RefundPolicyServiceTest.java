@@ -4,15 +4,20 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.cartgenie.dto.RefundPolicyResponse;
 import com.cartgenie.dto.UpdateRefundPolicyRequest;
 import com.cartgenie.entity.RefundPolicy;
 import com.cartgenie.entity.Role;
 import com.cartgenie.entity.User;
+import com.cartgenie.exception.AgentRefundsOffException;
 import com.cartgenie.exception.BadRequestException;
 import com.cartgenie.exception.ForbiddenException;
 import com.cartgenie.repository.RefundPolicyRepository;
@@ -37,13 +42,16 @@ class RefundPolicyServiceTest {
     @Mock
     private CurrentUser currentUser;
 
+    @Mock
+    private AuditService auditService;
+
     private RefundPolicyService refundPolicyService;
     private User actor;
     private RefundPolicy policy;
 
     @BeforeEach
     void setUp() {
-        refundPolicyService = new RefundPolicyService(refundPolicyRepository, currentUser);
+        refundPolicyService = new RefundPolicyService(refundPolicyRepository, currentUser, auditService);
         actor = new User();
         actor.setId(UUID.randomUUID());
         actor.setEmail("admin@example.com");
@@ -58,7 +66,10 @@ class RefundPolicyServiceTest {
         policy.setCustomerTerms("Paid orders may be refunded within the shop refund window.");
         policy.setRefundFollowUpLimit(5);
         policy.setOrderFollowUpLimit(5);
+        policy.setUnresolvedHandoffTurns(3);
+        policy.setAgentRefundsEnabled(false);
         policy.setVersion(0);
+        lenient().when(currentUser.requireUser()).thenReturn(actor);
         lenient().when(currentUser.requireDetails()).thenAnswer(invocation -> new CartGenieUserDetails(
                 actor.getId(),
                 actor.getEmail(),
@@ -83,6 +94,8 @@ class RefundPolicyServiceTest {
         assertEquals("Paid orders may be refunded within the shop refund window.", adminView.customerTerms());
         assertEquals(5, adminView.refundFollowUpLimit());
         assertEquals(5, adminView.orderFollowUpLimit());
+        assertEquals(3, adminView.unresolvedHandoffTurns());
+        assertEquals(false, adminView.agentRefundsEnabled());
         assertEquals(adminView, managerView);
     }
 
@@ -96,6 +109,7 @@ class RefundPolicyServiceTest {
         assertEquals("Paid orders may be refunded within the shop refund window.", publicView.customerTerms());
         assertEquals(5, publicView.refundFollowUpLimit());
         assertEquals(5, publicView.orderFollowUpLimit());
+        assertEquals(3, publicView.unresolvedHandoffTurns());
     }
 
     @Test
@@ -118,10 +132,10 @@ class RefundPolicyServiceTest {
     @Test
     void adminCanChangeTheRulesAndOmittedFieldsStay() {
         RefundPolicyResponse updated = refundPolicyService.update(
-                new UpdateRefundPolicyRequest(25, 14, false, 25, "Returns are accepted within fourteen days of payment.", 4, 6)
+                new UpdateRefundPolicyRequest(25, 14, false, 25, "Returns are accepted within fourteen days of payment.", 4, 6, 5)
         );
         RefundPolicyResponse limitOnly = refundPolicyService.update(
-                new UpdateRefundPolicyRequest(0, null, null, null, null, null, null)
+                new UpdateRefundPolicyRequest(0, null, null, null, null, null, null, null)
         );
 
         assertEquals(25, updated.autoRefundLimitPercent());
@@ -131,6 +145,15 @@ class RefundPolicyServiceTest {
         assertEquals("Returns are accepted within fourteen days of payment.", updated.customerTerms());
         assertEquals(4, updated.refundFollowUpLimit());
         assertEquals(6, updated.orderFollowUpLimit());
+        assertEquals(5, updated.unresolvedHandoffTurns());
+        verify(auditService).record(
+                eq(actor),
+                eq(Role.ADMIN),
+                eq(AuditService.REFUND_POLICY_CHANGED),
+                eq("REFUND_POLICY"),
+                isNull(),
+                contains("autoRefundLimitPercent 0 -> 25")
+        );
         assertEquals(0, limitOnly.autoRefundLimitPercent());
         assertEquals(14, limitOnly.refundWindowDays());
         assertEquals(false, limitOnly.allowPartialRefund());
@@ -138,6 +161,7 @@ class RefundPolicyServiceTest {
         assertEquals("Returns are accepted within fourteen days of payment.", limitOnly.customerTerms());
         assertEquals(4, limitOnly.refundFollowUpLimit());
         assertEquals(6, limitOnly.orderFollowUpLimit());
+        assertEquals(5, limitOnly.unresolvedHandoffTurns());
     }
 
     @Test
@@ -146,7 +170,7 @@ class RefundPolicyServiceTest {
 
         assertThrows(
                 ForbiddenException.class,
-                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(25, null, null, null, null, null, null))
+                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(25, null, null, null, null, null, null, null))
         );
         assertEquals(0, policy.getAutoRefundLimitPercent());
         verify(refundPolicyRepository, never()).save(any());
@@ -156,11 +180,11 @@ class RefundPolicyServiceTest {
     void limitPercentOutsideZeroToOneHundredIsRejected() {
         assertThrows(
                 BadRequestException.class,
-                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(-1, null, null, null, null, null, null))
+                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(-1, null, null, null, null, null, null, null))
         );
         assertThrows(
                 BadRequestException.class,
-                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(101, null, null, null, null, null, null))
+                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(101, null, null, null, null, null, null, null))
         );
         assertEquals(0, policy.getAutoRefundLimitPercent());
         verify(refundPolicyRepository, never()).save(any());
@@ -185,14 +209,28 @@ class RefundPolicyServiceTest {
     void followUpLimitOutsideOneToTwentyIsRejected() {
         assertThrows(
                 BadRequestException.class,
-                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(null, null, null, null, null, 0, null))
+                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(null, null, null, null, null, 0, null, null))
         );
         assertThrows(
                 BadRequestException.class,
-                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(null, null, null, null, null, null, 21))
+                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(null, null, null, null, null, null, 21, null))
         );
         assertEquals(5, policy.getRefundFollowUpLimit());
         assertEquals(5, policy.getOrderFollowUpLimit());
+        verify(refundPolicyRepository, never()).save(any());
+    }
+
+    @Test
+    void unresolvedHandoffTurnsOutsideTwoToFiveIsRejected() {
+        assertThrows(
+                BadRequestException.class,
+                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(null, null, null, null, null, null, null, 1))
+        );
+        assertThrows(
+                BadRequestException.class,
+                () -> refundPolicyService.update(new UpdateRefundPolicyRequest(null, null, null, null, null, null, null, 6))
+        );
+        assertEquals(3, policy.getUnresolvedHandoffTurns());
         verify(refundPolicyRepository, never()).save(any());
     }
 
@@ -209,6 +247,57 @@ class RefundPolicyServiceTest {
                 BadRequestException.class,
                 () -> refundPolicyService.assertAgentRefundAllowed(oldOrder, false, 0, 2_500)
         );
+    }
+
+    @Test
+    void adminCanFlipTheKillSwitchAndAReasonIsRequired() {
+        RefundPolicyResponse on = refundPolicyService.setAgentRefundsEnabled(true, "Turn assistant refunds on for a demo");
+
+        assertTrue(on.agentRefundsEnabled());
+        verify(auditService).record(
+                eq(actor),
+                eq(Role.ADMIN),
+                eq(AuditService.AGENT_REFUNDS_SWITCHED),
+                eq("REFUND_POLICY"),
+                isNull(),
+                contains("Turn assistant refunds on for a demo")
+        );
+
+        assertThrows(
+                BadRequestException.class,
+                () -> refundPolicyService.setAgentRefundsEnabled(false, "  ")
+        );
+    }
+
+    @Test
+    void managerCustomerAndAgentCannotFlipTheKillSwitch() {
+        actor.setRole(Role.STORE_MANAGER);
+        assertThrows(
+                ForbiddenException.class,
+                () -> refundPolicyService.setAgentRefundsEnabled(true, "Manager should not flip this")
+        );
+        actor.setRole(Role.CUSTOMER);
+        assertThrows(
+                ForbiddenException.class,
+                () -> refundPolicyService.setAgentRefundsEnabled(true, "Customer should not flip this")
+        );
+        actor.setRole(Role.AGENT);
+        assertThrows(
+                ForbiddenException.class,
+                () -> refundPolicyService.setAgentRefundsEnabled(true, "Agent should not flip this")
+        );
+        verify(refundPolicyRepository, never()).save(any());
+    }
+
+    @Test
+    void killSwitchOffRefusesAgentRefundsAndAMissingRowDoesToo() {
+        assertThrows(AgentRefundsOffException.class, () -> refundPolicyService.assertAgentRefundsEnabled());
+
+        policy.setAgentRefundsEnabled(true);
+        refundPolicyService.assertAgentRefundsEnabled();
+
+        when(refundPolicyRepository.findById(RefundPolicy.SINGLETON_ID)).thenReturn(Optional.empty());
+        assertThrows(IllegalStateException.class, () -> refundPolicyService.assertAgentRefundsEnabled());
     }
 
     @Test

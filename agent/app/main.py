@@ -16,6 +16,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, Field
 
+from config import require_jwt_public_key
 from graph.export_graph import export_graph_image
 from graph.shop_graph import compiled_graph
 from guards.injection_markers import find_injection_markers
@@ -41,6 +42,8 @@ CORS_ORIGINS = [
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    # Chat cannot check a login without the public key. Missing file stops startup.
+    require_jwt_public_key()
     # Tracing and the graph picture are set up once, then closed when the process stops.
     init_langfuse()
     export_graph_image()
@@ -122,6 +125,7 @@ def _invoke_graph(
             "order_follow_ups": session.order_follow_ups,
             "refund_mode": session.refund_mode,
             "refund_draft": session.refund_draft,
+            "refund_offer": session.refund_offer,
             "refund_missing_fact": session.refund_missing_fact,
             "refund_stall_count": session.refund_stall_count,
             "refund_stall_handoff": False,
@@ -193,6 +197,7 @@ def chat(
                 order_follow_ups=int(result.get("order_follow_ups") or 0),
                 refund_mode=bool(result.get("refund_mode")),
                 refund_draft=result.get("refund_draft"),
+                refund_offer=result.get("refund_offer"),
                 refund_missing_fact=str(result.get("refund_missing_fact") or ""),
                 refund_stall_count=int(result.get("refund_stall_count") or 0),
                 handed_off=bool(result.get("handed_off")),

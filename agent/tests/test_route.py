@@ -16,6 +16,21 @@ def test_unresolved_after_two_replies_hands_off_on_third() -> None:
     assert route_after_assistant({"unresolved_turns": 3, "answered": False}) == "handoff"
 
 
+def test_admin_policy_moves_the_unresolved_limit() -> None:
+    def route(turns: int, limit) -> str:
+        return route_after_assistant(
+            {"unresolved_turns": turns, "refund_policy": {"unresolvedHandoffTurns": limit}}
+        )
+
+    assert route(4, 5) == END
+    assert route(5, 5) == "handoff"
+    assert route(2, 2) == "handoff"
+    # Out of range or broken values fall back to 3.
+    for bad in (1, 6, None, "x"):
+        assert route(2, bad) == END
+        assert route(3, bad) == "handoff"
+
+
 def test_one_vague_question_does_not_hand_off() -> None:
     assert route_after_assistant(
         {

@@ -48,8 +48,10 @@ class AgentState(TypedDict, total=False):
 
     # True while a refund is being collected and is not yet ready to file.
     refund_mode: bool
-    # Facts gathered across turns: order, item, amount, reason, whole_order.
+    # Facts gathered across turns: order, item, amount, reason, whole_order, keep_item, damage_known.
     refund_draft: dict[str, Any] | None
+    # Item the damage question was asked about, then the amounts offered for it.
+    refund_offer: dict[str, Any] | None
     # Which refund fact is still missing, used to count a stall.
     refund_missing_fact: str
     refund_stall_count: int

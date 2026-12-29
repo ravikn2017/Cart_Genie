@@ -52,6 +52,17 @@ public class RefundPolicy {
     @Column(name = "order_follow_up_limit", nullable = false)
     private int orderFollowUpLimit;
 
+    /**
+     * Unanswered chat turns in a row before the assistant hands off to a person. The Python agent
+     * applies it, not this API.
+     */
+    @Column(name = "unresolved_handoff_turns", nullable = false)
+    private int unresolvedHandoffTurns;
+
+    /** When false, Java issues no AGENT token and files no agent refund. Staff refunds ignore it. */
+    @Column(name = "agent_refunds_enabled", nullable = false)
+    private boolean agentRefundsEnabled;
+
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
@@ -127,6 +138,22 @@ public class RefundPolicy {
 
     public void setOrderFollowUpLimit(int orderFollowUpLimit) {
         this.orderFollowUpLimit = orderFollowUpLimit;
+    }
+
+    public int getUnresolvedHandoffTurns() {
+        return unresolvedHandoffTurns;
+    }
+
+    public void setUnresolvedHandoffTurns(int unresolvedHandoffTurns) {
+        this.unresolvedHandoffTurns = unresolvedHandoffTurns;
+    }
+
+    public boolean isAgentRefundsEnabled() {
+        return agentRefundsEnabled;
+    }
+
+    public void setAgentRefundsEnabled(boolean agentRefundsEnabled) {
+        this.agentRefundsEnabled = agentRefundsEnabled;
     }
 
     public Instant getUpdatedAt() {

@@ -106,6 +106,9 @@ export interface RefundRequest {
   decidedAt: string | null;
   orderStatus: OrderStatus;
   refundedCents: number;
+  customerUserId?: string;
+  customerName?: string;
+  customerEmail?: string;
 }
 
 export interface RefundPolicy {
@@ -116,6 +119,8 @@ export interface RefundPolicy {
   customerTerms: string;
   refundFollowUpLimit: number;
   orderFollowUpLimit: number;
+  unresolvedHandoffTurns: number;
+  agentRefundsEnabled: boolean;
 }
 
 export interface PublicRefundPolicy {
@@ -125,6 +130,7 @@ export interface PublicRefundPolicy {
   customerTerms: string;
   refundFollowUpLimit: number;
   orderFollowUpLimit: number;
+  unresolvedHandoffTurns: number;
 }
 
 export interface AuditLog {

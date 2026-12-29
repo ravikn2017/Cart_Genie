@@ -25,6 +25,7 @@ class Session:
     order_follow_ups: int = 0
     refund_mode: bool = False
     refund_draft: dict[str, Any] | None = None
+    refund_offer: dict[str, Any] | None = None
     refund_missing_fact: str = ""
     refund_stall_count: int = 0
     handed_off: bool = False
@@ -72,6 +73,7 @@ def get(session_id: str, customer_id: str) -> Session:
         order_follow_ups=session.order_follow_ups,
         refund_mode=session.refund_mode,
         refund_draft=draft,
+        refund_offer=dict(session.refund_offer) if session.refund_offer else None,
         refund_missing_fact=session.refund_missing_fact,
         refund_stall_count=session.refund_stall_count,
         handed_off=session.handed_off,
@@ -94,6 +96,7 @@ def save(
     order_follow_ups: int = 0,
     refund_mode: bool = False,
     refund_draft: dict[str, Any] | None = None,
+    refund_offer: dict[str, Any] | None = None,
     refund_missing_fact: str = "",
     refund_stall_count: int = 0,
     handed_off: bool = False,
@@ -115,6 +118,7 @@ def save(
         order_follow_ups=order_follow_ups,
         refund_mode=refund_mode,
         refund_draft=stored_draft,
+        refund_offer=dict(refund_offer) if refund_offer else None,
         refund_missing_fact=refund_missing_fact,
         refund_stall_count=refund_stall_count,
         handed_off=handed_off,

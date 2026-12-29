@@ -12,10 +12,9 @@ from langchain_core.messages import AIMessage
 from config import (
     FRUSTRATION_HANDOFF_COUNT,
     LOAD_ERROR_HANDOFF_COUNT,
-    UNRESOLVED_HANDOFF_TURNS,
     support_phone,
 )
-from refund.checks import latest_human_text
+from refund.checks import latest_human_text, unresolved_handoff_turns
 from state.agent_state import AgentState
 
 # Strip phone numbers from the summary so a review cannot put a different number in the handoff.
@@ -65,7 +64,7 @@ def _reason(state: AgentState) -> str:
         return "refund_unsupported"
     if state.get("out_of_scope"):
         return "out_of_scope"
-    if int(state.get("unresolved_turns") or 0) >= UNRESOLVED_HANDOFF_TURNS:
+    if int(state.get("unresolved_turns") or 0) >= unresolved_handoff_turns(state):
         return "unresolved"
     if int(state.get("frustration_count") or 0) >= FRUSTRATION_HANDOFF_COUNT:
         return "frustration"

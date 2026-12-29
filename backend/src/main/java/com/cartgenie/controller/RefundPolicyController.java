@@ -1,5 +1,6 @@
 package com.cartgenie.controller;
 
+import com.cartgenie.dto.AgentRefundsSwitchRequest;
 import com.cartgenie.dto.RefundPolicyResponse;
 import com.cartgenie.dto.UpdateRefundPolicyRequest;
 import com.cartgenie.service.RefundPolicyService;
@@ -9,6 +10,7 @@ import jakarta.validation.Valid;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -50,5 +52,19 @@ public class RefundPolicyController {
     @Operation(summary = "Change the refund rules. Admin only. Omitted fields stay as they are")
     public RefundPolicyResponse update(@Valid @RequestBody UpdateRefundPolicyRequest request) {
         return refundPolicyService.update(request);
+    }
+
+    /**
+     * Turns assistant refunds on or off. Admin only. Save rules does not change this switch.
+     *
+     * @param request enabled flag and a required reason
+     * @return the updated policy
+     * @throws com.cartgenie.exception.BadRequestException if the reason is missing
+     */
+    @PutMapping("/agent-refunds")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Turn assistant refunds on or off. Admin only. A reason is required")
+    public RefundPolicyResponse setAgentRefunds(@Valid @RequestBody AgentRefundsSwitchRequest request) {
+        return refundPolicyService.setAgentRefundsEnabled(request.enabled(), request.reason());
     }
 }

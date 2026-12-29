@@ -17,7 +17,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { listAccounts, listLedger } from '@/services/accountApi';
 import { changeUserRole, getAgentTurn, listAgentTurns, listAuditLogs, listUsers } from '@/services/adminApi';
 import { getErrorMessage } from '@/services/httpClient';
-import { fetchRefundPolicy, updateRefundPolicy } from '@/services/refundApi';
+import { fetchRefundPolicy, setAgentRefunds, updateRefundPolicy } from '@/services/refundApi';
 import type { Role, User } from '@/types/auth';
 import type { Account, AgentTurn, AgentTurnSummary, AuditLog, LedgerEntry, RefundPolicy } from '@/types/shop';
 import { formatCents, formatWhen, roleLabel, statusLabel } from '@/utils/money';
@@ -42,8 +42,12 @@ const POLICY_HELP = {
     'How many times the assistant may re-ask the same missing refund detail before offering a person. After that offer, one more stall hands the chat off. Default 5.',
   orderFollowUps:
     'How many order clarifying turns a later order agent may take before handoff. Saved now; the shop assistant does not use it yet.',
+  unresolvedTurns:
+    'How many messages in a row the assistant may leave unanswered before it hands the customer to a person. Refund chats use the refund follow-up limit instead. From 2 to 5. Default 3.',
   customerTerms:
     'The refund and return text customers see on the Returns page, and the terms the assistant quotes when asked about policy.',
+  agentRefunds:
+    'When this is off, the assistant cannot file a new refund. Chat still works. Staff refunds ignore this switch. Save rules does not change it.',
 } as const;
 
 function FieldInfo({ label, text }: { label: string; text: string }) {
@@ -183,7 +187,10 @@ export default function AdminPage() {
   const [maxPercent, setMaxPercent] = useState('');
   const [refundFollowUps, setRefundFollowUps] = useState('');
   const [orderFollowUps, setOrderFollowUps] = useState('');
+  const [unresolvedTurns, setUnresolvedTurns] = useState('');
   const [terms, setTerms] = useState('');
+  const [agentRefundsEnabled, setAgentRefundsEnabled] = useState(false);
+  const [switchReason, setSwitchReason] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const peopleById = useMemo(() => {
@@ -238,7 +245,9 @@ export default function AdminPage() {
     setMaxPercent(String(nextPolicy.maxPartialPercent));
     setRefundFollowUps(String(nextPolicy.refundFollowUpLimit));
     setOrderFollowUps(String(nextPolicy.orderFollowUpLimit));
+    setUnresolvedTurns(String(nextPolicy.unresolvedHandoffTurns));
     setTerms(nextPolicy.customerTerms);
+    setAgentRefundsEnabled(Boolean(nextPolicy.agentRefundsEnabled));
   };
 
   const load = async () => {
@@ -310,6 +319,7 @@ export default function AdminPage() {
     const percent = Number(maxPercent);
     const refundLimit = Number(refundFollowUps);
     const orderLimit = Number(orderFollowUps);
+    const handoffTurns = Number(unresolvedTurns);
     if (!Number.isInteger(autoPercent) || autoPercent < 0 || autoPercent > 100) {
       setError('Enter an auto-refund percent from 0 to 100.');
       return;
@@ -334,6 +344,10 @@ export default function AdminPage() {
       setError('Enter an order follow-up limit from 1 to 20.');
       return;
     }
+    if (!Number.isInteger(handoffTurns) || handoffTurns < 2 || handoffTurns > 5) {
+      setError('Enter unanswered turns before handoff from 2 to 5.');
+      return;
+    }
     setError('');
     try {
       const next = await updateRefundPolicy({
@@ -344,9 +358,30 @@ export default function AdminPage() {
         customerTerms: terms.trim(),
         refundFollowUpLimit: refundLimit,
         orderFollowUpLimit: orderLimit,
+        unresolvedHandoffTurns: handoffTurns,
       });
       showPolicy(next);
       setNotice('Refund rules saved. Staff refunds do not use them.');
+    } catch (err) {
+      setError(getErrorMessage(err));
+    }
+  };
+
+  const saveAgentRefunds = async () => {
+    if (switchReason.trim().length < 1) {
+      setError('Enter a reason for changing assistant refunds.');
+      return;
+    }
+    setError('');
+    try {
+      const next = await setAgentRefunds(!agentRefundsEnabled, switchReason.trim());
+      showPolicy(next);
+      setSwitchReason('');
+      setNotice(
+        next.agentRefundsEnabled
+          ? 'Assistant refunds are on.'
+          : 'Assistant refunds are off. Chat still works.',
+      );
     } catch (err) {
       setError(getErrorMessage(err));
     }
@@ -616,11 +651,26 @@ export default function AdminPage() {
       {tab === 4 ? (
         <section className={styles.policy}>
           <p>
-            These rules are for a later agent. Staff refunds ignore them.
+            These rules apply to assistant refunds. Staff refunds ignore them.
             {policy
-              ? ` Current limit ${policy.autoRefundLimitPercent}% of item value, window ${policy.refundWindowDays} days, partial refunds ${policy.allowPartialRefund ? 'allowed' : 'off'}, max partial ${policy.maxPartialPercent}%, refund follow-ups ${policy.refundFollowUpLimit}, order follow-ups ${policy.orderFollowUpLimit}.`
+              ? ` Current limit ${policy.autoRefundLimitPercent}% of item value, window ${policy.refundWindowDays} days, partial refunds ${policy.allowPartialRefund ? 'allowed' : 'off'}, max partial ${policy.maxPartialPercent}%, refund follow-ups ${policy.refundFollowUpLimit}, order follow-ups ${policy.orderFollowUpLimit}, unanswered turns before handoff ${policy.unresolvedHandoffTurns}. Assistant refunds are ${policy.agentRefundsEnabled ? 'on' : 'off'}.`
               : ''}
           </p>
+          <PolicyField label="Assistant refunds" help={POLICY_HELP.agentRefunds}>
+            <FormControlLabel
+              control={<Switch checked={agentRefundsEnabled} disabled />}
+              label={agentRefundsEnabled ? 'Assistant refunds on' : 'Assistant refunds off'}
+            />
+          </PolicyField>
+          <TextField
+            size="small"
+            label="Reason for changing assistant refunds"
+            value={switchReason}
+            onChange={(event) => setSwitchReason(event.target.value)}
+          />
+          <Button variant="outlined" onClick={() => void saveAgentRefunds()}>
+            {agentRefundsEnabled ? 'Turn assistant refunds off' : 'Turn assistant refunds on'}
+          </Button>
           <div className={styles.policyGrid}>
             <PolicyField label="Auto-refund limit" help={POLICY_HELP.autoRefundLimit}>
               <TextField size="small" label="Auto-refund limit (% of item value)" value={limit} onChange={(event) => setLimit(event.target.value)} />
@@ -657,6 +707,14 @@ export default function AdminPage() {
                 label="Order follow-up limit"
                 value={orderFollowUps}
                 onChange={(event) => setOrderFollowUps(event.target.value)}
+              />
+            </PolicyField>
+            <PolicyField label="Unanswered turns before handoff" help={POLICY_HELP.unresolvedTurns}>
+              <TextField
+                size="small"
+                label="Unanswered turns before handoff (2 to 5)"
+                value={unresolvedTurns}
+                onChange={(event) => setUnresolvedTurns(event.target.value)}
               />
             </PolicyField>
           </div>

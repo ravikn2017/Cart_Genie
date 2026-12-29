@@ -1,15 +1,45 @@
 import os
+import tempfile
 import time
+from pathlib import Path
 from typing import Any
 
 import jwt
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 os.environ["LANGFUSE_TRACING_ENABLED"] = "false"
 os.environ["LANGCHAIN_TRACING_V2"] = "false"
 os.environ["LANGSMITH_TRACING"] = "false"
 
-from config import DEFAULT_JWT_SECRET
+
+def _write_test_keys() -> tuple[str, str, str]:
+    private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    private_pem = private.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    ).decode("utf-8")
+    public_pem = private.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode("utf-8")
+    other_pem = other.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    ).decode("utf-8")
+    folder = Path(tempfile.mkdtemp(prefix="cartgenie-jwt-"))
+    public_path = folder / "jwt-public.pem"
+    public_path.write_text(public_pem, encoding="utf-8")
+    os.environ["JWT_PUBLIC_KEY_PATH"] = str(public_path)
+    return private_pem, public_pem, other_pem
+
+
+TEST_PRIVATE_PEM, TEST_PUBLIC_PEM, OTHER_PRIVATE_PEM = _write_test_keys()
+
 from nodes.assistant import AssistantTurn
 from state import session_store
 
@@ -54,7 +84,9 @@ REFUND_TERMS = {
     "customerTerms": "Paid orders may be refunded within 30 days. Partial refunds are allowed up to 50 percent.",
     "refundFollowUpLimit": 5,
     "orderFollowUpLimit": 5,
+    "unresolvedHandoffTurns": 3,
 }
+AGENT_POLICY = {**REFUND_TERMS, "autoRefundLimitPercent": 30, "agentRefundsEnabled": True}
 
 def mug_line(line_id: str = LINE_A_ID, quantity: int = 1) -> dict:
     return {
@@ -98,6 +130,7 @@ def refund_proposal(**overrides) -> dict:
         "amount_cents": None,
         "reason": REFUND_REASON,
         "whole_order": False,
+        "keep_item": False,
     }
     proposal.update(overrides)
     return proposal
@@ -106,20 +139,36 @@ def refund_proposal(**overrides) -> dict:
 def make_token(
     user_id: str = CUSTOMER_A,
     role: str = "CUSTOMER",
-    secret: str = DEFAULT_JWT_SECRET,
+    private_key: str = TEST_PRIVATE_PEM,
     expires_in: int = 900,
+    audience: str | None = None,
 ) -> str:
     now = int(time.time())
-    return jwt.encode(
-        {
-            "sub": "customer@example.com",
-            "userId": user_id,
-            "role": role,
-            "iat": now,
-            "exp": now + expires_in,
-        },
-        secret,
-        algorithm="HS256",
+    claims = {
+        "sub": "customer@example.com",
+        "userId": user_id,
+        "role": role,
+        "iat": now,
+        "exp": now + expires_in,
+    }
+    if audience:
+        claims["aud"] = audience
+    return jwt.encode(claims, private_key, algorithm="RS256")
+
+
+def make_agent_token(
+    user_id: str = CUSTOMER_A,
+    private_key: str = TEST_PRIVATE_PEM,
+    expires_in: int = 300,
+    audience: str = "refund-mcp",
+    role: str = "AGENT",
+) -> str:
+    return make_token(
+        user_id=user_id,
+        role=role,
+        private_key=private_key,
+        expires_in=expires_in,
+        audience=audience,
     )
 
 
@@ -203,6 +252,22 @@ def stub_refund_client(monkeypatch) -> None:
     monkeypatch.setattr("nodes.file_refund.file_refund_request", fake_file)
 
 
+@pytest.fixture(autouse=True)
+def stub_agent_token(monkeypatch) -> None:
+    def fake_token(_customer_token: str) -> dict[str, Any]:
+        return {
+            "ok": True,
+            "token": "agent-token-for-tests",
+            "kind": None,
+            "code": None,
+            "http_status": 200,
+        }
+
+    monkeypatch.setattr("nodes.file_refund.request_agent_token", fake_token)
+    monkeypatch.setattr("refund.offer.request_agent_token", fake_token)
+    monkeypatch.setattr("refund.offer.get_agent_refund_policy", lambda _token: (AGENT_POLICY, 200))
+
+
 @pytest.fixture
 def shop(monkeypatch) -> dict[str, Any]:
     def fake_inventory() -> list[dict[str, Any]]:
@@ -216,8 +281,8 @@ def shop(monkeypatch) -> dict[str, Any]:
     def fake_orders(access_token: str) -> list[dict[str, Any]]:
         claims = jwt.decode(
             access_token,
-            DEFAULT_JWT_SECRET,
-            algorithms=["HS256"],
+            TEST_PUBLIC_PEM,
+            algorithms=["RS256"],
         )
         return list(ORDERS_BY_CUSTOMER.get(claims["userId"], []))
 

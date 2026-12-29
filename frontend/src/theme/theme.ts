@@ -61,7 +61,17 @@ export function createAppTheme(mode: ThemeMode) {
       },
       MuiChip: {
         styleOverrides: {
-          root: { fontWeight: 600 },
+          root: {
+            fontWeight: 600,
+            ...(dark
+              ? {
+                  '&.MuiChip-filled.MuiChip-colorWarning': {
+                    backgroundColor: '#c46b2c',
+                    color: '#fff6ea',
+                  },
+                }
+              : {}),
+          },
         },
       },
     },

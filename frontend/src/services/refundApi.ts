@@ -34,7 +34,12 @@ export async function fetchRefundTerms(): Promise<PublicRefundPolicy> {
   return response.data;
 }
 
-export async function updateRefundPolicy(policy: RefundPolicy): Promise<RefundPolicy> {
+export async function updateRefundPolicy(policy: Omit<RefundPolicy, 'agentRefundsEnabled'>): Promise<RefundPolicy> {
   const response = await apiClient.patch<RefundPolicy>('/api/v1/refund-policy', policy);
+  return response.data;
+}
+
+export async function setAgentRefunds(enabled: boolean, reason: string): Promise<RefundPolicy> {
+  const response = await apiClient.put<RefundPolicy>('/api/v1/refund-policy/agent-refunds', { enabled, reason });
   return response.data;
 }

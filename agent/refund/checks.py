@@ -9,6 +9,11 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from config import (
+    MAX_UNRESOLVED_HANDOFF_TURNS,
+    MIN_UNRESOLVED_HANDOFF_TURNS,
+    UNRESOLVED_HANDOFF_TURNS,
+)
 from state.agent_state import AgentState
 
 MIN_REASON_LENGTH = 20
@@ -35,6 +40,17 @@ CONFIRM_PHRASES = (
     "file it",
     "please file it",
 )
+# A "yes" may be followed only by these words. Anything else could be a change to the refund.
+AGREEMENT_WORDS = frozenset(
+    "yes yeah yep ok okay sure please confirm confirmed i do it that this go ahead file "
+    "the refund correct right is thanks thank you".split()
+)
+# Signs that the customer is changing or refusing the restated refund, even after a "yes".
+CHANGE_WORDS = re.compile(
+    r"\d|[$%]|\b(but|instead|change|make|rather|actually|wait|more|less|half|percent|"
+    r"full|whole|entire|no|not|don'?t|cancel|stop)\b",
+    re.IGNORECASE,
+)
 CANCEL_PHRASES = (
     "cancel",
     "cancel the refund",
@@ -48,9 +64,13 @@ MISSING_FACT_LABELS = {
     "order": "which order this is about",
     "item": "which item this is about",
     "reason": "what happened",
+    "resolution": "whether you want to keep the item or return it",
+    "damage": "how bad the problem is",
     "amount": "the partial refund amount",
     "confirm": "a yes to file the restated refund",
 }
+KEEP_OR_RETURN_QUESTION = "Do you want to keep the item or return it?"
+KEEP_AMOUNT_QUESTION = "How much of the item's price would you like back?"
 UNSUPPORTED_ITEM_RETURN = (
     "I cannot return one item from that order. You can return the whole order, "
     "keep the item and get part of its price back, or talk to a person."
@@ -69,10 +89,12 @@ def empty_proposal() -> dict[str, Any]:
         "amount_cents": None,
         "reason": "",
         "whole_order": False,
+        "keep_item": None,
+        "damage_known": False,
     }
 
 
-# Turns a model object or dict into the same five fields. An empty proposal returns None.
+# Turns a model object or dict into the same fields. An empty proposal returns None.
 def normalize_proposal(raw: Any) -> dict[str, Any] | None:
     if raw is None:
         return None
@@ -90,10 +112,25 @@ def normalize_proposal(raw: Any) -> dict[str, Any] | None:
         except (TypeError, ValueError):
             amount = None
     whole_order = bool(raw.get("whole_order"))
+    keep_item = raw.get("keep_item")
+    keep_item = None if keep_item is None else bool(keep_item)
+    damage_known = bool(raw.get("damage_known"))
     # An amount means money back on one item. It cannot also be a whole-order return.
     if amount is not None:
         whole_order = False
-    if not order_id and not item_id and amount is None and not reason and not whole_order:
+        keep_item = True
+    # Keeping the item and returning the whole order cannot both be true.
+    if keep_item:
+        whole_order = False
+    if (
+        not order_id
+        and not item_id
+        and amount is None
+        and not reason
+        and not whole_order
+        and keep_item is None
+        and not damage_known
+    ):
         return None
     return {
         "order_id": order_id,
@@ -101,6 +138,8 @@ def normalize_proposal(raw: Any) -> dict[str, Any] | None:
         "amount_cents": amount,
         "reason": reason,
         "whole_order": whole_order,
+        "keep_item": keep_item,
+        "damage_known": damage_known,
     }
 
 
@@ -138,6 +177,18 @@ def order_follow_up_limit(state: AgentState) -> int:
     return follow_up_limit(state, "orderFollowUpLimit")
 
 
+# Unanswered turns before a handoff, from the admin policy. A missing or out-of-range value uses 3.
+def unresolved_handoff_turns(state: AgentState) -> int:
+    raw = (state.get("refund_policy") or {}).get("unresolvedHandoffTurns")
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return UNRESOLVED_HANDOFF_TURNS
+    if value < MIN_UNRESOLVED_HANDOFF_TURNS or value > MAX_UNRESOLVED_HANDOFF_TURNS:
+        return UNRESOLVED_HANDOFF_TURNS
+    return value
+
+
 # True when this visit is already collecting a refund, or the latest message asks for one.
 def is_refund_conversation(state: AgentState, proposal: dict[str, Any] | None = None) -> bool:
     if state.get("refund_mode") or state.get("pending_refund") or state.get("refund_ready") or proposal:
@@ -163,7 +214,7 @@ def mark_whole_order_from_message(proposal: dict[str, Any] | None, text: str) ->
     draft = normalize_proposal(proposal)
     if draft is None:
         return None
-    if draft.get("amount_cents") is not None:
+    if draft.get("amount_cents") is not None or draft.get("keep_item"):
         draft["whole_order"] = False
         return draft
     if WHOLE_ORDER_WORDS.search(text or ""):
@@ -179,7 +230,7 @@ def correct_whole_order_flag(state: AgentState) -> dict[str, Any] | None:
     proposal = normalize_proposal(state.get("refund_proposal"))
     if proposal is None:
         return None
-    if proposal.get("amount_cents") is not None:
+    if proposal.get("amount_cents") is not None or proposal.get("keep_item"):
         proposal["whole_order"] = False
     elif customer_said_whole_order(state):
         proposal["whole_order"] = True
@@ -218,11 +269,15 @@ def merge_proposal(
         return right
     if right is None:
         return left
+    keep_item = right.get("keep_item")
+    if keep_item is None and not right.get("whole_order"):
+        keep_item = left.get("keep_item")
     amount = right.get("amount_cents")
-    if amount is None:
+    # A customer who now wants to return the item no longer wants the earlier partial amount.
+    if amount is None and keep_item is not False and not right.get("whole_order"):
         amount = left.get("amount_cents")
     whole_order = bool(right.get("whole_order") or left.get("whole_order"))
-    if amount is not None:
+    if amount is not None or keep_item:
         whole_order = False
     item_id = right.get("order_item_id") or left.get("order_item_id") or ""
     if whole_order:
@@ -233,6 +288,8 @@ def merge_proposal(
         "amount_cents": amount,
         "reason": right.get("reason") or left.get("reason") or "",
         "whole_order": whole_order,
+        "keep_item": keep_item,
+        "damage_known": bool(right.get("damage_known") or left.get("damage_known")),
     }
 
 
@@ -258,6 +315,11 @@ def missing_refund_fact(state: AgentState, proposal: dict[str, Any] | None) -> s
         return "reason"
     if is_partial(draft) and int(draft.get("amount_cents") or 0) <= 0:
         return "amount"
+    if draft.get("amount_cents") is None and not draft.get("whole_order"):
+        if draft.get("keep_item") is None:
+            return "resolution"
+        if draft.get("keep_item"):
+            return "amount"
     return ""
 
 
@@ -277,10 +339,31 @@ def latest_human_text(state: AgentState) -> str:
     return ""
 
 
-# True for a short yes. "yes" plus more words also counts, so "yes please file it" confirms.
+# True for a plain yes. "yes please file it" confirms. "yes but make it 50%" does not.
 def is_confirmation_message(text: str) -> bool:
     cleaned = " ".join(text.strip().lower().rstrip(".!").split())
-    return cleaned in CONFIRM_PHRASES or cleaned.startswith("yes ")
+    if cleaned in CONFIRM_PHRASES:
+        return True
+    words = re.findall(r"[^\s,.!]+", cleaned)
+    return bool(words) and words[0] == "yes" and all(word in AGREEMENT_WORDS for word in words)
+
+
+# True when the message carries an amount or a word that changes or refuses the refund.
+def changes_the_refund(text: str) -> bool:
+    return bool(CHANGE_WORDS.search((text or "").replace("\u2019", "'")))
+
+
+# True when two proposals would file the same refund. A blank item id on a one-line order is the same item.
+def same_refund(state: AgentState, left: dict[str, Any] | None, right: dict[str, Any] | None) -> bool:
+    if proposals_match(left, right):
+        return True
+    if not left or not right or str(left.get("order_id") or "") != str(right.get("order_id") or ""):
+        return False
+    order = find_order(state.get("orders") or [], str(left.get("order_id") or ""))
+    if order is None:
+        return False
+    mapped = map_proposal_to_java(order, left)
+    return mapped is not None and mapped == map_proposal_to_java(order, right)
 
 
 # Filing needs a restatement from an earlier turn, then a yes on this later turn.
@@ -288,9 +371,11 @@ def customer_confirmed_later(state: AgentState) -> bool:
     pending = normalize_proposal(state.get("pending_refund"))
     if pending is None:
         return False
-    if state.get("refund_confirmed"):
-        return True
-    return is_confirmation_message(latest_human_text(state))
+    text = latest_human_text(state)
+    # The model's flag cannot confirm a message that also changes the refund.
+    if changes_the_refund(text):
+        return False
+    return bool(state.get("refund_confirmed")) or is_confirmation_message(text)
 
 
 # Finds one of this customer's loaded orders. An unknown id returns None.
@@ -367,6 +452,9 @@ def map_proposal_to_java(order: dict[str, Any], proposal: dict[str, Any]) -> dic
     if draft.get("whole_order"):
         return {"order_item_id": None, "amount_cents": None}
     amount = draft.get("amount_cents")
+    # Keeping the item without an amount must never be filed as a full return.
+    if amount is None and draft.get("keep_item"):
+        return None
     item_id = str(draft.get("order_item_id") or "")
     if amount is not None and item_id:
         return {"order_item_id": item_id, "amount_cents": int(amount)}
@@ -397,7 +485,7 @@ def named_order_lines(order: dict[str, Any], text: str) -> list[dict[str, Any]]:
 
 # A partial refund that names more than one item needs a person.
 def several_partials_requested(state: AgentState, order: dict[str, Any], proposal: dict[str, Any]) -> bool:
-    if not is_partial(proposal):
+    if not is_partial(proposal) and not proposal.get("keep_item"):
         return False
     text = " ".join(
         str(getattr(message, "content", "") or "")
@@ -507,6 +595,15 @@ def validate_refund_facts(state: AgentState, now: datetime | None = None) -> str
 
     if several_partials_requested(state, order, proposal):
         return UNSUPPORTED_SEVERAL_PARTIALS
+
+    # No amount could mean a full return or an unnamed partial. Ask instead of assuming.
+    if proposal.get("amount_cents") is None and not proposal.get("whole_order"):
+        if proposal.get("keep_item") is None:
+            return KEEP_OR_RETURN_QUESTION
+        if proposal.get("keep_item"):
+            if not bool(policy.get("allowPartialRefund")):
+                return "Partial refunds are not allowed."
+            return KEEP_AMOUNT_QUESTION
 
     if unsupported_item_return(state, order, proposal):
         return UNSUPPORTED_ITEM_RETURN
