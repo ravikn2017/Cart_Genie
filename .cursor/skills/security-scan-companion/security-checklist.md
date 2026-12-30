@@ -45,7 +45,7 @@ Deep probes for six shop-critical areas. Use with `.cursor/.rules/` and [phase-s
 
 ### Probes
 
-- [ ] `JWT_SECRET` and DB password come from env with local defaults
+- [ ] JWT key paths and DB password come from env. Missing JWT keys must stop startup
 - [ ] Compose password `cartgenie` and admin `admin123` are local demo values. Flag them if presented as production secrets
 - [ ] Tokens and passwords are not logged
 - [ ] `.env` is gitignored

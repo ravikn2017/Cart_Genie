@@ -29,6 +29,8 @@ SECRET_KEYS = {
     "token",
     "agent_recorder_key",
     "x-agent-recorder-key",
+    "agent_exchange_key",
+    "x-agent-exchange-key",
 }
 REDACTED = "[REDACTED]"
 

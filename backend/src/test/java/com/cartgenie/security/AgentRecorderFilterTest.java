@@ -86,8 +86,8 @@ class AgentRecorderFilterTest {
 
     @Test
     void keysMatchUsesConstantTimeCompare() {
-        assertTrue(AgentRecorderFilter.keysMatch("same-key", "same-key"));
-        assertFalse(AgentRecorderFilter.keysMatch("short", "longer-key"));
-        assertFalse(AgentRecorderFilter.keysMatch("other-key", "same-key"));
+        assertTrue(KeysMatch.keysMatch("same-key", "same-key"));
+        assertFalse(KeysMatch.keysMatch("short", "longer-key"));
+        assertFalse(KeysMatch.keysMatch("other-key", "same-key"));
     }
 }

@@ -8,6 +8,10 @@ import styles from './catalog.module.css';
 
 const PAGE_SIZE = 6;
 
+/**
+ * The product grid with search and category filters. The whole catalog is loaded
+ * once, then filtered in the browser and shown a few products at a time.
+ */
 export default function CatalogPage() {
   const [items, setItems] = useState<InventoryItem[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -15,8 +19,10 @@ export default function CatalogPage() {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('All');
   const [shown, setShown] = useState(PAGE_SIZE);
+  // Marks the end of the grid. Reaching it shows more products.
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
+  // Skip the update if the user leaves before the catalog arrives.
   useEffect(() => {
     let mounted = true;
     listInventory()
@@ -55,10 +61,13 @@ export default function CatalogPage() {
   const shownItems = visible.slice(0, shown);
   const hasMore = shown < visible.length;
 
+  // A new search or category starts again from the first products.
   useEffect(() => {
     setShown(PAGE_SIZE);
   }, [query, category]);
 
+  // Show more when the user scrolls to the end. They must scroll at least 80px
+  // after each batch, so one scroll does not reveal the whole catalog.
   useEffect(() => {
     if (!hasMore) {
       return;

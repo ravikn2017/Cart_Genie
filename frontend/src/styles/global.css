@@ -1,3 +1,11 @@
+/*
+ * Base styles for the whole app: colours, fonts, and resets.
+ *
+ * AppTheme sets data-theme on <html>, which picks the light or dark colours below.
+ * The MUI theme in theme/theme.ts repeats some of these colours, so change both.
+ */
+
+/* Values shared by both themes. */
 :root {
   --font-display: "Fraunces", Georgia, serif;
   --font-body: "Outfit", sans-serif;
@@ -21,6 +29,7 @@
   --on-chip: #1c140c;
 }
 
+/* Dark theme. */
 [data-theme='dark'] {
   --bg: #110e14;
   --surface: rgba(28, 23, 34, 0.82);
@@ -37,6 +46,7 @@
   color-scheme: dark;
 }
 
+/* Resets and base element styles. */
 *,
 *::before,
 *::after {
@@ -79,6 +89,7 @@ img {
   max-width: 100%;
 }
 
+/* Form labels sit above their field instead of floating inside it, as MUI does by default. */
 .MuiFormControl-root {
   display: flex;
   flex-direction: column;
@@ -98,10 +109,12 @@ img {
   pointer-events: auto;
 }
 
+/* Close the gap MUI leaves in the border for a floating label. */
 .MuiOutlinedInput-notchedOutline legend {
   display: none;
 }
 
+/* Turn off animation for people who ask their device for less motion. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

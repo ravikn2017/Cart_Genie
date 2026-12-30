@@ -1,3 +1,5 @@
+/* Styles for OrdersPage and OrderDetailPage, which share this file. */
+
 .page {
   display: flex;
   flex-direction: column;
@@ -113,6 +115,7 @@
   white-space: nowrap;
 }
 
+/* The selected order stays in view while the list scrolls. */
 .panel {
   position: sticky;
   top: 5.5rem;
@@ -153,6 +156,7 @@
   justify-content: flex-end;
 }
 
+/* Small screens: one column, with the selected order above the list. */
 @media (max-width: 900px) {
   .layout {
     grid-template-columns: 1fr;

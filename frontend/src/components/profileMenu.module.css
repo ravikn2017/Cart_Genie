@@ -1,3 +1,5 @@
+/* Styles for ProfileMenu. */
+
 .trigger {
   display: inline-flex;
   padding: 0;
@@ -7,6 +9,7 @@
   border-radius: 50%;
 }
 
+/* !important is needed to override MUI's own avatar styles. */
 .avatar,
 .avatarLarge {
   width: 2.25rem !important;

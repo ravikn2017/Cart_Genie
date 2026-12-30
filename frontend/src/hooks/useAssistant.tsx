@@ -12,12 +12,14 @@ import { useAuth } from '@/hooks/useAuth';
 import { assistantErrorMessage, chat, endSession } from '@/services/assistantApi';
 import { getAccessToken } from '@/services/tokenStorage';
 
+/** One message in the chat window. */
 export interface ChatMessage {
   id: string;
   role: 'assistant' | 'user';
   text: string;
 }
 
+/** What useAssistant() gives a component. */
 interface AssistantContextValue {
   messages: ChatMessage[];
   isThinking: boolean;
@@ -30,6 +32,7 @@ interface AssistantContextValue {
 const GREETING =
   'I can answer from the shop catalog, reviews, your orders, and the refund terms. After you confirm, I can file a refund. I cannot place orders or pay.';
 
+// The chat is kept in sessionStorage, so it survives a page reload.
 const SESSION_KEY = 'cg_assistant_session';
 const MESSAGES_KEY = 'cg_assistant_messages';
 
@@ -39,6 +42,7 @@ function greetingMessages(): ChatMessage[] {
   return [{ id: 'greeting', role: 'assistant', text: GREETING }];
 }
 
+/** Restores the saved chat, or starts with the greeting if it is missing or damaged. */
 function loadStoredMessages(): ChatMessage[] {
   if (!sessionStorage.getItem(SESSION_KEY)) {
     return greetingMessages();
@@ -72,11 +76,19 @@ function isCustomer(role: string | undefined): boolean {
   return role === 'CUSTOMER';
 }
 
+/**
+ * Holds the shop assistant chat, shared by the assistant page and the floating
+ * dock so both show the same conversation.
+ *
+ * A visit is one conversation with its own session id. Only customers can chat.
+ * Signing out ends the visit.
+ */
 export function AssistantProvider({ children }: { children: ReactNode }) {
   const { user, isLoading: authLoading } = useAuth();
   const [messages, setMessages] = useState<ChatMessage[]>(loadStoredMessages);
   const [isThinking, setIsThinking] = useState(false);
   const sessionIdRef = useRef<string | null>(sessionStorage.getItem(SESSION_KEY));
+  // The customer's last token, needed to close the chat after sign-out clears it.
   const tokenRef = useRef<string | null>(getAccessToken());
   const customer = isCustomer(user?.role);
 
@@ -90,6 +102,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     storeMessages(messages);
   }, [messages]);
 
+  // Forget the chat in this browser and show the greeting again.
   const resetLocalVisit = useCallback(() => {
     sessionIdRef.current = null;
     sessionStorage.removeItem(SESSION_KEY);
@@ -98,6 +111,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     setIsThinking(false);
   }, []);
 
+  // Start a visit if there is none. Opening the dock twice keeps the same one.
   const startVisit = useCallback(() => {
     if (!customer) {
       return;
@@ -110,6 +124,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     }
   }, [customer]);
 
+  // Clear the screen first, then tell the agent, so the user does not wait.
   const endVisit = useCallback(async () => {
     const sessionId = sessionIdRef.current;
     const accessToken = getAccessToken() ?? tokenRef.current;
@@ -124,12 +139,14 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     }
   }, [resetLocalVisit]);
 
+  // End the visit when the customer signs out or a staff member signs in.
   useEffect(() => {
     if (!authLoading && !customer) {
       void endVisit();
     }
   }, [authLoading, customer, endVisit]);
 
+  // Show the user's message at once, then add the reply or an error message.
   const send = useCallback(async (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || isThinking || !customer) {
@@ -159,6 +176,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     }
   }, [customer, isThinking, startVisit]);
 
+  // "New chat": end this visit and start another.
   const startFresh = useCallback(async () => {
     await endVisit();
     startVisit();
@@ -172,6 +190,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   return <AssistantContext.Provider value={value}>{children}</AssistantContext.Provider>;
 }
 
+/** Gives access to the chat. Must be used inside AssistantProvider. */
 export function useAssistant(): AssistantContextValue {
   const context = useContext(AssistantContext);
   if (!context) {

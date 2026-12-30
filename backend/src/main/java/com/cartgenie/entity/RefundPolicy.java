@@ -52,6 +52,25 @@ public class RefundPolicy {
     @Column(name = "order_follow_up_limit", nullable = false)
     private int orderFollowUpLimit;
 
+    /**
+     * Unanswered chat turns in a row before the assistant hands off to a person. The Python agent
+     * applies it, not this API.
+     */
+    @Column(name = "unresolved_handoff_turns", nullable = false)
+    private int unresolvedHandoffTurns;
+
+    /** Reviews a product needs before its record can count as clean. Zero switches the rule off. */
+    @Column(name = "clean_record_min_reviews", nullable = false)
+    private int cleanRecordMinReviews;
+
+    /** Lowest rating a product with a clean record may have. */
+    @Column(name = "clean_record_min_rating", nullable = false)
+    private int cleanRecordMinRating;
+
+    /** When false, Java issues no AGENT token and files no agent refund. Staff refunds ignore it. */
+    @Column(name = "agent_refunds_enabled", nullable = false)
+    private boolean agentRefundsEnabled;
+
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
@@ -127,6 +146,38 @@ public class RefundPolicy {
 
     public void setOrderFollowUpLimit(int orderFollowUpLimit) {
         this.orderFollowUpLimit = orderFollowUpLimit;
+    }
+
+    public int getUnresolvedHandoffTurns() {
+        return unresolvedHandoffTurns;
+    }
+
+    public void setUnresolvedHandoffTurns(int unresolvedHandoffTurns) {
+        this.unresolvedHandoffTurns = unresolvedHandoffTurns;
+    }
+
+    public int getCleanRecordMinReviews() {
+        return cleanRecordMinReviews;
+    }
+
+    public void setCleanRecordMinReviews(int cleanRecordMinReviews) {
+        this.cleanRecordMinReviews = cleanRecordMinReviews;
+    }
+
+    public int getCleanRecordMinRating() {
+        return cleanRecordMinRating;
+    }
+
+    public void setCleanRecordMinRating(int cleanRecordMinRating) {
+        this.cleanRecordMinRating = cleanRecordMinRating;
+    }
+
+    public boolean isAgentRefundsEnabled() {
+        return agentRefundsEnabled;
+    }
+
+    public void setAgentRefundsEnabled(boolean agentRefundsEnabled) {
+        this.agentRefundsEnabled = agentRefundsEnabled;
     }
 
     public Instant getUpdatedAt() {

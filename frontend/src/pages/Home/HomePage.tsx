@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import styles from './home.module.css';
 
+/** The welcome page. Guests can sign in or register. Users can enter the shop. */
 export default function HomePage() {
   const { isAuthenticated } = useAuth();
 

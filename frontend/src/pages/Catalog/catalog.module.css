@@ -1,3 +1,5 @@
+/* Styles for CatalogPage. */
+
 .page {
   display: flex;
   flex-direction: column;
@@ -30,6 +32,7 @@
   gap: 0.45rem;
 }
 
+/* Category buttons. filterOn is the selected one. */
 .filter,
 .filterOn {
   border-radius: 999px;

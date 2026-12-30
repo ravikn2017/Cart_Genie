@@ -11,16 +11,22 @@ import { productImage } from '@/utils/images';
 import { formatCents, formatWhen, lineTotalCents, notifyMoneyMoved } from '@/utils/money';
 import styles from './orders.module.css';
 
+/**
+ * The order list with the selected order beside it. Customers see their own
+ * orders and staff see everyone's.
+ */
 export default function OrdersPage() {
   const { user } = useAuth();
   const [orders, setOrders] = useState<Order[]>([]);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [error, setError] = useState('');
+  // The action waiting for a yes in the dialog.
   const [pending, setPending] = useState<'pay' | 'cancel' | null>(null);
   const [busy, setBusy] = useState(false);
   const panelRef = useRef<HTMLElement | null>(null);
   const staff = isStaff(user?.role);
+  // Orders do not include photos, so look them up in the catalog.
   const inventoryById = useMemo(() => {
     const next = new Map<string, InventoryItem>();
     inventory.forEach((item) => next.set(item.id, item));
@@ -49,6 +55,7 @@ export default function OrdersPage() {
     };
   }, []);
 
+  // Pay or cancel, then replace that order in the list.
   const confirm = async () => {
     if (!pending || !selected) {
       return;
@@ -70,6 +77,7 @@ export default function OrdersPage() {
     }
   };
 
+  // Only the customer who placed the order can pay or cancel it.
   const owns = selected ? user?.id === selected.userId : false;
   const unpaid = selected?.status === 'PENDING_PAYMENT';
 
@@ -94,6 +102,7 @@ export default function OrdersPage() {
                   aria-pressed={active}
                   onClick={() => {
                     setSelectedId(order.id);
+                    // On small screens the details are above the list, so scroll up to them.
                     if (window.matchMedia('(max-width: 900px)').matches) {
                       panelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                     }
@@ -173,11 +182,13 @@ export default function OrdersPage() {
   );
 }
 
+/** Returns the product photo, or a placeholder if it has left the catalog. */
 function itemImage(item: OrderItem, inventoryById: Map<string, InventoryItem>): string {
   const product = inventoryById.get(item.inventoryId);
   return productImage(product ?? { sku: item.sku, name: item.name, imageUrl: null });
 }
 
+/** Lists the items in one line, such as "Blue mug × 2, Desk lamp". */
 function itemSummary(items: OrderItem[]): string {
   if (items.length === 0) {
     return 'No items';

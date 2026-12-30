@@ -10,6 +10,7 @@ import { productImage } from '@/utils/images';
 import { formatCents, formatWhen } from '@/utils/money';
 import styles from './product.module.css';
 
+/** One product with its details, an add-to-cart button, and its reviews. */
 export default function ProductPage() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
@@ -17,6 +18,8 @@ export default function ProductPage() {
   const { addItem } = useCart();
   const [item, setItem] = useState<InventoryItem | null>(null);
   const [reviews, setReviews] = useState<ProductReview[]>([]);
+  // Reviews marked useful since the page opened. The API calls these likes, and does not
+  // say which ones this user marked earlier, so those still show "Useful".
   const [liked, setLiked] = useState<Record<string, boolean>>({});
   const [error, setError] = useState('');
   const [reviewError, setReviewError] = useState('');
@@ -25,6 +28,7 @@ export default function ProductPage() {
   const [quantity, setQuantity] = useState(1);
   const [missing, setMissing] = useState(false);
 
+  // The API has no single-product call, so find it in the catalog.
   const load = async () => {
     const [catalog, reviewRows] = await Promise.all([listInventory(), listReviews(id)]);
     const found = catalog.find((row) => row.id === id) ?? null;
@@ -75,6 +79,7 @@ export default function ProductPage() {
     }
   };
 
+  // Liking returns the updated review. Unliking returns nothing, so reload them all.
   const onLike = async (review: ProductReview) => {
     if (!isAuthenticated) {
       navigate('/login', { state: { from: `/catalog/${id}` } });
@@ -180,10 +185,10 @@ export default function ProductPage() {
             <article key={review.id} className={styles.review}>
               <Rating value={review.rating} readOnly size="small" />
               <p>{review.comment || 'No comment'}</p>
-              <p className={styles.muted}>{formatWhen(review.createdAt)} · {review.likeCount} likes</p>
+              <p className={styles.muted}>{formatWhen(review.createdAt)} · {review.likeCount} found this useful</p>
               <div className={styles.reviewActions}>
                 <Button size="small" onClick={() => void onLike(review)}>
-                  {liked[review.id] ? 'Unlike' : 'Like'}
+                  {liked[review.id] ? 'Undo useful' : 'Useful'}
                 </Button>
                 {user?.role === 'ADMIN' ? (
                   <Button size="small" color="error" onClick={() => void onDelete(review.id)}>

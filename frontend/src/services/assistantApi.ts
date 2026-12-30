@@ -1,7 +1,14 @@
+/**
+ * Calls to the shop assistant, a separate Python service with its own address.
+ * It gets its own axios client, so the refresh-and-retry in httpClient does not
+ * apply here and chat() handles an expired token itself.
+ */
+
 import axios, { AxiosError } from 'axios';
 import { ensureAccessToken, refreshAccessTokenNow } from '@/services/httpClient';
 import { getAccessToken, getRefreshToken } from '@/services/tokenStorage';
 
+// Must match SIGN_IN_REPLY in agent/nodes/bind_customer.py.
 const SIGN_IN_REPLY = 'Please sign in to use the shop assistant.';
 
 const agentClient = axios.create({
@@ -27,6 +34,13 @@ async function postChat(message: string, sessionId: string, accessToken: string 
   return response.data.reply;
 }
 
+/**
+ * Sends one message and returns the assistant's reply.
+ *
+ * When the assistant rejects the token, it answers with the sign-in text rather
+ * than an error status. In that case the token is refreshed and the message is
+ * sent once more.
+ */
 export async function chat(message: string, sessionId: string): Promise<string> {
   const accessToken = await ensureAccessToken();
   const reply = await postChat(message, sessionId, accessToken);
@@ -40,6 +54,11 @@ export async function chat(message: string, sessionId: string): Promise<string> 
   return postChat(message, sessionId, refreshed);
 }
 
+/**
+ * Tells the assistant that a chat visit is over.
+ *
+ * @param accessToken token to use when the user has already signed out
+ */
 export async function endSession(sessionId: string, accessToken?: string | null): Promise<void> {
   const token = accessToken ?? (await ensureAccessToken()) ?? getAccessToken();
   await agentClient.post(
@@ -49,6 +68,7 @@ export async function endSession(sessionId: string, accessToken?: string | null)
   );
 }
 
+/** Turns a failed assistant call into a message for the chat window. */
 export function assistantErrorMessage(error: unknown): string {
   if (axios.isAxiosError(error)) {
     const axiosError = error as AxiosError<{ detail?: string }>;

@@ -7,8 +7,6 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -60,7 +58,7 @@ public class AgentRecorderFilter extends OncePerRequestFilter {
         if (provided != null && !provided.isBlank()) {
             // With no key configured, every provided key is refused. A blank setting must not open
             // the route.
-            if (recorderKey.isEmpty() || !keysMatch(provided.trim(), recorderKey)) {
+            if (recorderKey.isEmpty() || !KeysMatch.keysMatch(provided.trim(), recorderKey)) {
                 writeUnauthorized(request, response);
                 return;
             }
@@ -72,25 +70,6 @@ public class AgentRecorderFilter extends OncePerRequestFilter {
             SecurityContextHolder.getContext().setAuthentication(authentication);
         }
         filterChain.doFilter(request, response);
-    }
-
-    /**
-     * Compares two keys without stopping at the first different byte, so response time does not
-     * reveal how much of a guess was right.
-     *
-     * @param provided key from the request
-     * @param expected configured key
-     * @return true when the keys are identical
-     */
-    static boolean keysMatch(String provided, String expected) {
-        byte[] providedBytes = provided.getBytes(StandardCharsets.UTF_8);
-        byte[] expectedBytes = expected.getBytes(StandardCharsets.UTF_8);
-        if (providedBytes.length != expectedBytes.length) {
-            // Do a comparison anyway, so a wrong length takes about as long as a wrong key.
-            MessageDigest.isEqual(expectedBytes, expectedBytes);
-            return false;
-        }
-        return MessageDigest.isEqual(providedBytes, expectedBytes);
     }
 
     private static String path(HttpServletRequest request) {

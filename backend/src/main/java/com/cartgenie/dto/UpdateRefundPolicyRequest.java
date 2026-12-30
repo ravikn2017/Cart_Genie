@@ -14,6 +14,9 @@ import jakarta.validation.constraints.Size;
  * @param customerTerms 20 to 4000 characters
  * @param refundFollowUpLimit 1 to 20
  * @param orderFollowUpLimit 1 to 20
+ * @param unresolvedHandoffTurns 2 to 5
+ * @param cleanRecordMinReviews 0 to 100. Zero switches the clean-record rule off
+ * @param cleanRecordMinRating 1 to 5
  */
 public record UpdateRefundPolicyRequest(
         @Min(value = 0, message = "Auto refund limit percent must be between 0 and 100")
@@ -32,6 +35,15 @@ public record UpdateRefundPolicyRequest(
         Integer refundFollowUpLimit,
         @Min(value = 1, message = "Order follow-up limit must be between 1 and 20")
         @Max(value = 20, message = "Order follow-up limit must be between 1 and 20")
-        Integer orderFollowUpLimit
+        Integer orderFollowUpLimit,
+        @Min(value = 2, message = "Unresolved handoff turns must be between 2 and 5")
+        @Max(value = 5, message = "Unresolved handoff turns must be between 2 and 5")
+        Integer unresolvedHandoffTurns,
+        @Min(value = 0, message = "Clean record reviews must be between 0 and 100")
+        @Max(value = 100, message = "Clean record reviews must be between 0 and 100")
+        Integer cleanRecordMinReviews,
+        @Min(value = 1, message = "Clean record rating must be between 1 and 5")
+        @Max(value = 5, message = "Clean record rating must be between 1 and 5")
+        Integer cleanRecordMinRating
 ) {
 }

@@ -36,7 +36,7 @@ export function assistantReply(
   }
 
   if (text.includes('review') || text.includes('rating') || text.includes('star')) {
-    return 'Reviews are public. A signed-in shopper can leave one review per product and like another review. An admin can delete a review.';
+    return 'Reviews are public. A signed-in shopper can leave one review per product and mark reviews as useful. An admin can delete a review.';
   }
 
   if (text.includes('dark') || text.includes('light') || text.includes('theme')) {

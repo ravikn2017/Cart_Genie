@@ -102,7 +102,9 @@ def test_wrong_signature_stops_before_the_model(monkeypatch, shop) -> None:
     fake = StructuredFake(["should not run"])
     monkeypatch.setattr("nodes.assistant.get_chat_model", lambda: fake)
 
-    result = invoke_chat("Hello", make_token(secret="another-local-dev-jwt-secret-key-32b"))
+    from tests.conftest import OTHER_PRIVATE_PEM
+
+    result = invoke_chat("Hello", make_token(private_key=OTHER_PRIVATE_PEM))
 
     assert result["messages"][-1].content == SIGN_IN_REPLY
     assert fake.called is False

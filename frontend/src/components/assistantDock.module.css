@@ -1,3 +1,5 @@
+/* Styles for AssistantDock: the floating button and its chat panel. */
+
 .dock {
   position: fixed;
   right: 1.15rem;
@@ -9,6 +11,7 @@
   gap: 0.75rem;
 }
 
+/* The chat panel. It shrinks to fit small screens. */
 .panel {
   width: min(380px, calc(100vw - 2rem));
   height: min(560px, calc(100vh - 8rem));
@@ -87,6 +90,7 @@
   font-size: 1.45rem;
 }
 
+/* The pill-shaped button. Its colours are the same in both themes. */
 .launcher {
   display: inline-flex;
   align-items: center;

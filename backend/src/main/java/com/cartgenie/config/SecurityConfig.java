@@ -105,6 +105,9 @@ public class SecurityConfig {
                                 "/api/v1/auth/login",
                                 "/api/v1/auth/refresh"
                         ).permitAll()
+                        // The service compares the token role itself. hasRole CUSTOMER would also
+                        // let an admin through the hierarchy.
+                        .requestMatchers(HttpMethod.POST, "/api/v1/auth/agent-token").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/v1/inventory").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/inventory/*/product-reviews").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/refund-terms").permitAll()
@@ -118,6 +121,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/v1/refund-requests/*/reject").hasAnyRole("STORE_MANAGER", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/v1/refund-policy").hasAnyRole("STORE_MANAGER", "ADMIN")
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/refund-policy").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.PUT, "/api/v1/refund-policy/agent-refunds").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/v1/agent/refund-policy").hasRole("AGENT")
                         .requestMatchers(HttpMethod.GET, "/api/v1/accounts").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/v1/accounts/ledger").hasRole("ADMIN")

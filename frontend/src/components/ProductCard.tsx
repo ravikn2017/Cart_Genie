@@ -8,6 +8,7 @@ import { productImage } from '@/utils/images';
 import { formatCents } from '@/utils/money';
 import styles from './productCard.module.css';
 
+/** One product in the catalog grid, with its price, rating, stock, and an add button. */
 export default function ProductCard({ item }: { item: InventoryItem }) {
   const { isAuthenticated } = useAuth();
   const { addItem } = useCart();
@@ -18,6 +19,7 @@ export default function ProductCard({ item }: { item: InventoryItem }) {
   const soldOut = item.stockQuantity < 1;
 
   const onAdd = async () => {
+    // Send guests to sign in, then back to this page.
     if (!isAuthenticated) {
       navigate('/login', { state: { from: location.pathname } });
       return;

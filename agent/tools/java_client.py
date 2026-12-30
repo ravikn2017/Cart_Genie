@@ -57,6 +57,14 @@ def get_refund_terms() -> tuple[dict[str, Any], int]:
     return payload, status
 
 
+# Full refund policy, including the auto-refund limit. Needs the short AGENT token.
+def get_agent_refund_policy(agent_token: str) -> tuple[dict[str, Any], int]:
+    payload, status = _get("/api/v1/agent/refund-policy", access_token=agent_token)
+    if not isinstance(payload, dict):
+        raise JavaReadError("Agent refund policy response was not an object", status=status)
+    return payload, status
+
+
 # Shared GET. Returns the JSON body and the HTTP status. Failures become JavaReadError.
 def _get(path: str, access_token: str | None = None) -> tuple[Any, int]:
     headers = {}

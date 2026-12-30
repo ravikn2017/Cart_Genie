@@ -165,6 +165,7 @@ public class RefundRequestService {
 
     /** Files a refund for the customer named on the AGENT token, following the refund policy. */
     private RefundRequestResponse fileForAgent(UUID orderId, CreateRefundRequest request) {
+        refundPolicyService.assertAgentRefundsEnabled();
         User customer = currentUser.requireUser();
         if (actingRole() != Role.AGENT) {
             throw new ForbiddenException("Agent role required");
@@ -210,7 +211,10 @@ public class RefundRequestService {
         }
 
         refundPolicyService.assertAgentRefundAllowed(order.getCreatedAt(), partial, itemValue, amount);
-        boolean autoApproved = refundPolicyService.withinAutoRefundLimit(itemValue, amount);
+        // A partial refund on a product nobody else complains about needs a person to look at it.
+        boolean cleanRecord = partial
+                && refundPolicyService.hasCleanRecord(line.getInventoryItem().getId(), customer.getId());
+        boolean autoApproved = !cleanRecord && refundPolicyService.withinAutoRefundLimit(itemValue, amount);
         int limitPercent = refundPolicyService.currentAutoRefundLimitPercent();
 
         Instant now = Instant.now();
@@ -249,6 +253,7 @@ public class RefundRequestService {
                     "REFUND_REQUEST",
                     row.getId(),
                     "orderId=" + order.getId() + ", amountCents=" + amount + ", autoRefundLimitPercent=" + limitPercent
+                            + (cleanRecord ? ", cleanRecord=true" : "")
             );
         }
         return toResponse(row);

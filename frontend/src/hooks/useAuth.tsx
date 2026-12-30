@@ -19,6 +19,7 @@ import {
 } from '@/services/idleTimeout';
 import { clearTokens, hasStoredTokens } from '@/services/tokenStorage';
 
+/** What useAuth() gives a component. */
 interface AuthContextValue {
   user: User | null;
   isLoading: boolean;
@@ -30,10 +31,16 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
+/**
+ * Holds the signed-in user for the whole app. It restores the session on page
+ * load and signs the user out when the tokens expire or after an hour idle.
+ */
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
+  // True until the first session check ends, so pages do not redirect too early.
   const [isLoading, setIsLoading] = useState(true);
 
+  // On page load, restore the session from the saved tokens.
   useEffect(() => {
     let isMounted = true;
 
@@ -46,6 +53,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
 
+      // The hour ran out while the page was closed or reloading.
       if (isIdleExpired()) {
         try {
           await logoutUser();
@@ -87,6 +95,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  // httpClient sends this event when the tokens can no longer be refreshed.
   useEffect(() => {
     const onExpired = () => {
       clearActivity();
@@ -129,6 +138,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [user, isLoading, login, register, logout],
   );
 
+  // Watch for inactivity only while someone is signed in.
   useEffect(() => {
     if (!user) {
       return;
@@ -141,6 +151,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
+/** Gives access to the signed-in user. Must be used inside AuthProvider. */
 export function useAuth(): AuthContextValue {
   const context = useContext(AuthContext);
   if (!context) {
@@ -149,4 +160,5 @@ export function useAuth(): AuthContextValue {
   return context;
 }
 
+// Re-exported so sign-in pages can import it together with useAuth.
 export { getErrorMessage };

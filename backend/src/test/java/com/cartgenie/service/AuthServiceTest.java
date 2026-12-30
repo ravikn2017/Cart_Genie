@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -12,6 +13,7 @@ import static org.mockito.Mockito.when;
 import com.cartgenie.config.AdminProperties;
 import com.cartgenie.config.ManagerProperties;
 import com.cartgenie.config.ShopDefaults;
+import com.cartgenie.dto.AgentTokenResponse;
 import com.cartgenie.dto.AuthResponse;
 import com.cartgenie.dto.LoginRequest;
 import com.cartgenie.dto.RefreshTokenRequest;
@@ -22,6 +24,7 @@ import com.cartgenie.entity.LedgerReason;
 import com.cartgenie.entity.RefreshToken;
 import com.cartgenie.entity.Role;
 import com.cartgenie.entity.User;
+import com.cartgenie.exception.AgentRefundsOffException;
 import com.cartgenie.exception.EmailAlreadyExistsException;
 import com.cartgenie.exception.ForbiddenException;
 import com.cartgenie.exception.InvalidRefreshTokenException;
@@ -70,6 +73,9 @@ class AuthServiceTest {
     @Mock
     private CurrentUser currentUser;
 
+    @Mock
+    private RefundPolicyService refundPolicyService;
+
     private AuthService authService;
 
     @BeforeEach
@@ -84,7 +90,9 @@ class AuthServiceTest {
                 auditService,
                 currentUser,
                 new AdminProperties("admin@cartgenie.local", "admin123", "CartGenie Admin"),
-                new ManagerProperties("manager@cartgenie.local", "manager123", "CartGenie Manager")
+                new ManagerProperties("manager@cartgenie.local", "manager123", "CartGenie Manager"),
+                refundPolicyService,
+                "exchange-secret"
         );
     }
 
@@ -253,6 +261,57 @@ class AuthServiceTest {
         assertEquals("admin@cartgenie.local", userCaptor.getValue().getEmail());
         verify(ledgerService).transfer(eq(floatId), eq(accountId), eq(50_000L), eq(LedgerReason.SEED), isNull());
         verify(refreshTokenRepository, never()).save(any());
+    }
+
+    @Test
+    void customerWithTheExchangeKeyGetsAnAgentToken() {
+        UUID userId = UUID.randomUUID();
+        when(currentUser.requireDetails()).thenReturn(
+                new CartGenieUserDetails(userId, "ada@example.com", "hash", "Ada", Role.CUSTOMER)
+        );
+        when(jwtService.generateAgentToken(userId, "ada@example.com")).thenReturn("agent-token");
+        when(jwtService.agentTokenExpiresAt()).thenReturn(Instant.parse("2030-01-01T00:05:00Z"));
+
+        AgentTokenResponse response = authService.issueAgentToken("exchange-secret");
+
+        assertEquals("agent-token", response.token());
+        verify(refundPolicyService).assertAgentRefundsEnabled();
+    }
+
+    @Test
+    void missingOrWrongExchangeKeyIssuesNoToken() {
+        UUID userId = UUID.randomUUID();
+        when(currentUser.requireDetails()).thenReturn(
+                new CartGenieUserDetails(userId, "ada@example.com", "hash", "Ada", Role.CUSTOMER)
+        );
+
+        assertThrows(ForbiddenException.class, () -> authService.issueAgentToken(null));
+        assertThrows(ForbiddenException.class, () -> authService.issueAgentToken("wrong-key"));
+        verify(jwtService, never()).generateAgentToken(any(), any());
+    }
+
+    @Test
+    void adminManagerAndAgentTokensCannotAskForAnAgentToken() {
+        UUID userId = UUID.randomUUID();
+        for (Role role : new Role[] {Role.ADMIN, Role.STORE_MANAGER, Role.AGENT}) {
+            when(currentUser.requireDetails()).thenReturn(
+                    new CartGenieUserDetails(userId, "ada@example.com", "hash", "Ada", role)
+            );
+            assertThrows(ForbiddenException.class, () -> authService.issueAgentToken("exchange-secret"));
+        }
+        verify(jwtService, never()).generateAgentToken(any(), any());
+    }
+
+    @Test
+    void killSwitchOffIssuesNoAgentToken() {
+        UUID userId = UUID.randomUUID();
+        when(currentUser.requireDetails()).thenReturn(
+                new CartGenieUserDetails(userId, "ada@example.com", "hash", "Ada", Role.CUSTOMER)
+        );
+        doThrow(new AgentRefundsOffException()).when(refundPolicyService).assertAgentRefundsEnabled();
+
+        assertThrows(AgentRefundsOffException.class, () -> authService.issueAgentToken("exchange-secret"));
+        verify(jwtService, never()).generateAgentToken(any(), any());
     }
 
     private void stubIssuedTokens() {

@@ -5,17 +5,13 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.when;
 
-import com.cartgenie.config.JwtProperties;
 import com.cartgenie.entity.Role;
 import com.cartgenie.service.CustomUserDetailsService;
 import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.security.Keys;
 import jakarta.servlet.FilterChain;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
 import java.util.UUID;
-import javax.crypto.SecretKey;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -29,8 +25,6 @@ import org.springframework.security.core.context.SecurityContextHolder;
 @ExtendWith(MockitoExtension.class)
 class JwtAuthenticationFilterTest {
 
-    private static final String SECRET = "cartgenie-local-dev-jwt-secret-key-32b";
-
     @Mock
     private CustomUserDetailsService userDetailsService;
 
@@ -43,7 +37,7 @@ class JwtAuthenticationFilterTest {
 
     @BeforeEach
     void setUp() {
-        jwtService = new JwtService(new JwtProperties(SECRET, 15, 7));
+        jwtService = JwtTestKeys.service();
         filter = new JwtAuthenticationFilter(jwtService, userDetailsService);
         userId = UUID.randomUUID();
         SecurityContextHolder.clearContext();
@@ -125,7 +119,6 @@ class JwtAuthenticationFilterTest {
     }
 
     private String agentToken(String audience, String claimUserId) {
-        SecretKey key = Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8));
         Instant now = Instant.now();
         var builder = Jwts.builder()
                 .subject("ada@example.com")
@@ -133,7 +126,7 @@ class JwtAuthenticationFilterTest {
                 .claim("role", "AGENT")
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plusSeconds(300)))
-                .signWith(key);
+                .signWith(JwtTestKeys.PRIVATE, Jwts.SIG.RS256);
         if (audience != null) {
             builder.audience().add(audience);
         }

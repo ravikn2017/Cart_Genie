@@ -12,6 +12,7 @@ import { addCartItem, fetchCart, removeCartItem, updateCartItem } from '@/servic
 import { getErrorMessage } from '@/services/httpClient';
 import type { Cart } from '@/types/shop';
 
+/** What useCart() gives a component. */
 interface CartContextValue {
   cart: Cart | null;
   count: number;
@@ -25,6 +26,13 @@ interface CartContextValue {
 
 const CartContext = createContext<CartContextValue | undefined>(undefined);
 
+/**
+ * Holds the cart for the whole app, so the header count and the cart page always
+ * agree. It loads on sign-in and empties on sign-out.
+ *
+ * addItem, updateItem, and removeItem throw on failure, and the page that called
+ * them shows the message.
+ */
 export function CartProvider({ children }: { children: ReactNode }) {
   const { isAuthenticated } = useAuth();
   const [cart, setCart] = useState<Cart | null>(null);
@@ -63,10 +71,12 @@ export function CartProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const removeItem = useCallback(async (itemId: string) => {
+    // Removing a line returns no cart, so read it again.
     await removeCartItem(itemId);
     setCart(await fetchCart());
   }, []);
 
+  // Total units, not lines: two mugs count as 2.
   const count = cart?.items.reduce((sum, item) => sum + item.quantity, 0) ?? 0;
 
   const value = useMemo(
@@ -77,6 +87,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;
 }
 
+/** Gives access to the cart. Must be used inside CartProvider. */
 export function useCart(): CartContextValue {
   const context = useContext(CartContext);
   if (!context) {

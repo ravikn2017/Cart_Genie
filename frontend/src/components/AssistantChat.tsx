@@ -3,12 +3,23 @@ import { Button, TextField } from '@mui/material';
 import { useAssistant } from '@/hooks/useAssistant';
 import styles from './assistantChat.module.css';
 
+// Starter questions, shown until the customer sends a message.
 const SUGGESTIONS = ['What is in stock?', 'How much is the blue mug?', 'Show my orders', 'What is your return policy?'];
 
+/**
+ * True when the assistant has passed the customer to a person. This matches the
+ * wording in agent/nodes/handoff.py and file_refund.py, so keep them in step.
+ */
 function isHandoffReply(text: string): boolean {
   return text.includes('Please call') && text.includes('mention session');
 }
 
+/**
+ * The chat itself: messages, suggestions, and the input box. After a handoff, the
+ * input is replaced by a button that starts a new chat.
+ *
+ * @param compact true inside the dock, which has its own "New chat" button
+ */
 export default function AssistantChat({ compact = false }: { compact?: boolean }) {
   const { messages, isThinking, send, startFresh } = useAssistant();
   const [draft, setDraft] = useState('');
@@ -16,6 +27,7 @@ export default function AssistantChat({ compact = false }: { compact?: boolean }
   const conversationStarted = messages.some((message) => message.role === 'user');
   const handedOff = messages.some((message) => message.role === 'assistant' && isHandoffReply(message.text));
 
+  // Keep the newest message in view.
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end' });
   }, [messages, isThinking]);

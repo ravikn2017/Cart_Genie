@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import HumanMessage
 from langgraph.graph import END
@@ -8,7 +9,12 @@ from app.main import app
 from graph.shop_graph import compiled_graph, route_after_assistant
 from nodes.explain_result import explain_result
 from nodes.file_refund import file_refund
-from refund.checks import validate_proposal, validate_refund_facts
+from refund.checks import (
+    customer_confirmed_later,
+    is_confirmation_message,
+    validate_proposal,
+    validate_refund_facts,
+)
 from tests.conftest import (
     LINE_A_ID,
     ORDER_A_ID,
@@ -52,6 +58,7 @@ def ready_state(**overrides) -> dict:
         "refund_ready": True,
         "messages": [HumanMessage(content="Yes")],
         "access_token": make_token(),
+        "session_id": SESSION_ID,
         "asked_for_person": False,
         "out_of_scope": False,
         "unresolved_turns": 0,
@@ -594,3 +601,162 @@ def test_money_back_on_several_items_hands_off(monkeypatch, shop) -> None:
         session_id="partial-several",
     )
     assert "Only one item" in response.json()["reply"] or "Please call" in response.json()["reply"]
+
+
+def test_kill_switch_reply_keeps_the_chat_open(monkeypatch) -> None:
+    started = {"child": False}
+
+    def no_token(_customer_token: str):
+        return {
+            "ok": False,
+            "token": None,
+            "kind": "refused",
+            "code": "AGENT_REFUNDS_OFF",
+            "http_status": 403,
+        }
+
+    def should_not_start(*_args, **_kwargs):
+        started["child"] = True
+        raise AssertionError("mcp-refund must not start when the switch is off")
+
+    monkeypatch.setattr("nodes.file_refund.request_agent_token", no_token)
+    monkeypatch.setattr("nodes.file_refund.file_refund_request", should_not_start)
+    result = file_refund(ready_state())
+    assert started["child"] is False
+    assert result["blocked_by"] == ["backend_policy"]
+    assert "Please call" in result["refund_error"]
+    assert SESSION_ID in result["refund_error"]
+    assert "switch" not in result["refund_error"].lower()
+
+
+def test_java_kill_switch_on_file_uses_the_same_reply(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "nodes.file_refund.file_refund_request",
+        lambda *_args, **_kwargs: {
+            "ok": False,
+            "kind": "backend_policy",
+            "http_status": 403,
+            "message": "Agent refunds are turned off",
+            "code": "AGENT_REFUNDS_OFF",
+            "body": {"code": "AGENT_REFUNDS_OFF", "message": "Agent refunds are turned off"},
+        },
+    )
+    result = file_refund(ready_state())
+    assert result["blocked_by"] == ["backend_policy"]
+    assert "Please call" in result["refund_error"]
+
+
+def test_token_request_failure_does_not_start_the_child(monkeypatch) -> None:
+    started = {"child": False}
+
+    def no_token(_customer_token: str):
+        return {"ok": False, "token": None, "kind": "unreachable", "code": None, "http_status": None}
+
+    def should_not_start(*_args, **_kwargs):
+        started["child"] = True
+        raise AssertionError("mcp-refund must not start when the token request fails")
+
+    monkeypatch.setattr("nodes.file_refund.request_agent_token", no_token)
+    monkeypatch.setattr("nodes.file_refund.file_refund_request", should_not_start)
+    result = file_refund(ready_state())
+    assert started["child"] is False
+    assert result["refund_error"] == "The refund could not be filed."
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Yes", "yes.", "Yes please", "Yes, go ahead", "yes please file it", "Yes, I confirm", "confirm"],
+)
+def test_plain_yes_confirms(text) -> None:
+    assert is_confirmation_message(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Yes but make it 50%",
+        "yes, 600 cents",
+        "Yes but the TV",
+        "yes make it half",
+        "Yes, actually wait",
+        "yes I don\u2019t want it",
+        "ok but give me more",
+    ],
+)
+def test_yes_with_a_change_never_confirms_even_if_the_model_says_so(text) -> None:
+    state = ready_state(messages=[HumanMessage(content=text)], refund_confirmed=True)
+    assert not is_confirmation_message(text)
+    assert not customer_confirmed_later(state)
+    assert route_after_assistant(state) == END
+    assert file_refund(state)["refund_result"] is None
+
+
+def test_ok_still_confirms_when_the_model_agrees() -> None:
+    assert customer_confirmed_later(ready_state(messages=[HumanMessage(content="ok")]))
+
+
+def _partial(amount: int) -> dict:
+    return refund_proposal(amount_cents=amount, keep_item=True)
+
+
+def _no_filing(monkeypatch) -> list:
+    filed = []
+
+    def record(_token, _order, _reason, _item=None, amount_cents=None):
+        filed.append(amount_cents)
+        return {"ok": True, "http_status": 201, "body": {"status": "PENDING_APPROVAL", "amountCents": amount_cents}}
+
+    monkeypatch.setattr("nodes.file_refund.file_refund_request", record)
+    return filed
+
+
+def test_yes_with_a_new_amount_restates_then_files_the_new_amount(monkeypatch, shop) -> None:
+    filed = _no_filing(monkeypatch)
+    fake = StructuredFake(
+        [
+            structured_turn("Ok.", answered=False, refund_proposal=_partial(360)),
+            structured_turn("Ok.", refund_proposal=_partial(600), refund_confirmed=True),
+            structured_turn("Filing.", refund_confirmed=True),
+        ]
+    )
+    monkeypatch.setattr("nodes.assistant.get_chat_model", lambda: fake)
+
+    post_chat("Refund 360 cents on the mug", session_id="yes-but")
+    second = post_chat("Yes but make it 50%", session_id="yes-but")
+    assert filed == []
+    assert "600 cents" in second.json()["reply"]
+    assert "Please confirm" in second.json()["reply"]
+
+    post_chat("Yes", session_id="yes-but")
+    assert filed == [600]
+
+
+def test_model_change_is_restated_even_when_the_words_look_like_a_yes(monkeypatch, shop) -> None:
+    filed = _no_filing(monkeypatch)
+    fake = StructuredFake(
+        [
+            structured_turn("Ok.", answered=False, refund_proposal=_partial(360)),
+            structured_turn("Ok.", refund_proposal=_partial(600), refund_confirmed=True),
+        ]
+    )
+    monkeypatch.setattr("nodes.assistant.get_chat_model", lambda: fake)
+
+    post_chat("Refund 360 cents on the mug", session_id="yes-model")
+    second = post_chat("Yes", session_id="yes-model")
+    assert filed == []
+    assert "600 cents" in second.json()["reply"]
+
+
+def test_blank_item_id_on_a_one_line_order_is_not_a_change(monkeypatch, shop) -> None:
+    filed = _no_filing(monkeypatch)
+    fake = StructuredFake(
+        [
+            structured_turn("Ok.", answered=False, refund_proposal={**_partial(360), "order_item_id": ""}),
+            structured_turn("Filing.", refund_proposal=_partial(360), refund_confirmed=True),
+        ]
+    )
+    monkeypatch.setattr("nodes.assistant.get_chat_model", lambda: fake)
+
+    post_chat("Refund 360 cents on the mug", session_id="yes-same")
+    post_chat("Yes", session_id="yes-same")
+    assert filed == [360]

@@ -3,15 +3,22 @@ package com.cartgenie.service;
 import com.cartgenie.dto.PublicRefundPolicyResponse;
 import com.cartgenie.dto.RefundPolicyResponse;
 import com.cartgenie.dto.UpdateRefundPolicyRequest;
+import com.cartgenie.entity.ProductReview;
 import com.cartgenie.entity.RefundPolicy;
 import com.cartgenie.entity.Role;
+import com.cartgenie.entity.User;
+import com.cartgenie.exception.AgentRefundsOffException;
 import com.cartgenie.exception.BadRequestException;
 import com.cartgenie.exception.ForbiddenException;
+import com.cartgenie.repository.ProductReviewRepository;
 import com.cartgenie.repository.RefundPolicyRepository;
 import com.cartgenie.security.CurrentUser;
 import com.cartgenie.security.Roles;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,11 +32,20 @@ public class RefundPolicyService {
     private static final Short POLICY_ID = RefundPolicy.SINGLETON_ID;
 
     private final RefundPolicyRepository refundPolicyRepository;
+    private final ProductReviewRepository productReviewRepository;
     private final CurrentUser currentUser;
+    private final AuditService auditService;
 
-    public RefundPolicyService(RefundPolicyRepository refundPolicyRepository, CurrentUser currentUser) {
+    public RefundPolicyService(
+            RefundPolicyRepository refundPolicyRepository,
+            ProductReviewRepository productReviewRepository,
+            CurrentUser currentUser,
+            AuditService auditService
+    ) {
         this.refundPolicyRepository = refundPolicyRepository;
+        this.productReviewRepository = productReviewRepository;
         this.currentUser = currentUser;
+        this.auditService = auditService;
     }
 
     /**
@@ -76,7 +92,8 @@ public class RefundPolicyService {
 
     /**
      * Changes the fields that are present in the request and keeps the rest. The ranges are checked
-     * here as well as on the request, so direct service calls are covered too.
+     * here as well as on the request, so direct service calls are covered too. The kill switch is
+     * not a field here.
      *
      * @param request fields to change
      * @return the updated policy
@@ -91,25 +108,30 @@ public class RefundPolicyService {
             throw new BadRequestException("At least one refund policy field is required");
         }
         RefundPolicy policy = load();
+        List<String> changes = new ArrayList<>();
         if (request.autoRefundLimitPercent() != null) {
             if (request.autoRefundLimitPercent() < 0 || request.autoRefundLimitPercent() > 100) {
                 throw new BadRequestException("Auto refund limit percent must be between 0 and 100");
             }
+            noteChange(changes, "autoRefundLimitPercent", policy.getAutoRefundLimitPercent(), request.autoRefundLimitPercent());
             policy.setAutoRefundLimitPercent(request.autoRefundLimitPercent());
         }
         if (request.refundWindowDays() != null) {
             if (request.refundWindowDays() < 1) {
                 throw new BadRequestException("Refund window must be at least 1 day");
             }
+            noteChange(changes, "refundWindowDays", policy.getRefundWindowDays(), request.refundWindowDays());
             policy.setRefundWindowDays(request.refundWindowDays());
         }
         if (request.allowPartialRefund() != null) {
+            noteChange(changes, "allowPartialRefund", policy.isAllowPartialRefund(), request.allowPartialRefund());
             policy.setAllowPartialRefund(request.allowPartialRefund());
         }
         if (request.maxPartialPercent() != null) {
             if (request.maxPartialPercent() < 1 || request.maxPartialPercent() > 100) {
                 throw new BadRequestException("Max partial percent must be between 1 and 100");
             }
+            noteChange(changes, "maxPartialPercent", policy.getMaxPartialPercent(), request.maxPartialPercent());
             policy.setMaxPartialPercent(request.maxPartialPercent());
         }
         if (request.customerTerms() != null) {
@@ -117,21 +139,111 @@ public class RefundPolicyService {
             if (terms.length() < 20 || terms.length() > 4000) {
                 throw new BadRequestException("Customer terms must be 20 to 4000 characters");
             }
+            noteChange(changes, "customerTerms", policy.getCustomerTerms(), terms);
             policy.setCustomerTerms(terms);
         }
         if (request.refundFollowUpLimit() != null) {
             if (request.refundFollowUpLimit() < 1 || request.refundFollowUpLimit() > 20) {
                 throw new BadRequestException("Refund follow-up limit must be between 1 and 20");
             }
+            noteChange(changes, "refundFollowUpLimit", policy.getRefundFollowUpLimit(), request.refundFollowUpLimit());
             policy.setRefundFollowUpLimit(request.refundFollowUpLimit());
         }
         if (request.orderFollowUpLimit() != null) {
             if (request.orderFollowUpLimit() < 1 || request.orderFollowUpLimit() > 20) {
                 throw new BadRequestException("Order follow-up limit must be between 1 and 20");
             }
+            noteChange(changes, "orderFollowUpLimit", policy.getOrderFollowUpLimit(), request.orderFollowUpLimit());
             policy.setOrderFollowUpLimit(request.orderFollowUpLimit());
         }
-        return RefundPolicyResponse.from(refundPolicyRepository.save(policy));
+        if (request.unresolvedHandoffTurns() != null) {
+            // One turn would hand off on the first clarifying question, so the floor is 2.
+            if (request.unresolvedHandoffTurns() < 2 || request.unresolvedHandoffTurns() > 5) {
+                throw new BadRequestException("Unresolved handoff turns must be between 2 and 5");
+            }
+            noteChange(changes, "unresolvedHandoffTurns", policy.getUnresolvedHandoffTurns(), request.unresolvedHandoffTurns());
+            policy.setUnresolvedHandoffTurns(request.unresolvedHandoffTurns());
+        }
+        if (request.cleanRecordMinReviews() != null) {
+            if (request.cleanRecordMinReviews() < 0 || request.cleanRecordMinReviews() > 100) {
+                throw new BadRequestException("Clean record reviews must be between 0 and 100");
+            }
+            noteChange(changes, "cleanRecordMinReviews", policy.getCleanRecordMinReviews(), request.cleanRecordMinReviews());
+            policy.setCleanRecordMinReviews(request.cleanRecordMinReviews());
+        }
+        if (request.cleanRecordMinRating() != null) {
+            if (request.cleanRecordMinRating() < 1 || request.cleanRecordMinRating() > 5) {
+                throw new BadRequestException("Clean record rating must be between 1 and 5");
+            }
+            noteChange(changes, "cleanRecordMinRating", policy.getCleanRecordMinRating(), request.cleanRecordMinRating());
+            policy.setCleanRecordMinRating(request.cleanRecordMinRating());
+        }
+        RefundPolicy saved = refundPolicyRepository.save(policy);
+        if (!changes.isEmpty()) {
+            User actor = currentUser.requireUser();
+            auditService.record(
+                    actor,
+                    Role.ADMIN,
+                    AuditService.REFUND_POLICY_CHANGED,
+                    "REFUND_POLICY",
+                    null,
+                    String.join("; ", changes)
+            );
+        }
+        return RefundPolicyResponse.from(saved);
+    }
+
+    /**
+     * Turns assistant refunds on or off. Staff refunds ignore this switch.
+     *
+     * @param enabled true to allow new agent refunds
+     * @param reason why the switch is changing
+     * @return the updated policy
+     * @throws ForbiddenException if the caller is not an admin
+     * @throws BadRequestException if the reason is missing
+     * @throws IllegalStateException if the policy row was not seeded
+     */
+    @Transactional
+    public RefundPolicyResponse setAgentRefundsEnabled(Boolean enabled, String reason) {
+        requireAdmin();
+        if (enabled == null) {
+            throw new BadRequestException("enabled is required");
+        }
+        String trimmed = reason == null ? "" : reason.trim();
+        if (trimmed.isEmpty()) {
+            throw new BadRequestException("A reason is required");
+        }
+        if (trimmed.length() > 500) {
+            throw new BadRequestException("Reason must be at most 500 characters");
+        }
+        RefundPolicy policy = load();
+        boolean previous = policy.isAgentRefundsEnabled();
+        policy.setAgentRefundsEnabled(enabled);
+        RefundPolicy saved = refundPolicyRepository.save(policy);
+        User actor = currentUser.requireUser();
+        auditService.record(
+                actor,
+                Role.ADMIN,
+                AuditService.AGENT_REFUNDS_SWITCHED,
+                "REFUND_POLICY",
+                null,
+                "from=" + previous + ", to=" + enabled + ", reason=" + trimmed
+        );
+        return RefundPolicyResponse.from(saved);
+    }
+
+    /**
+     * Refuses the call when assistant refunds are switched off. A missing policy row also refuses,
+     * because {@link #load()} throws rather than assuming the switch is on.
+     *
+     * @throws AgentRefundsOffException if the switch is off
+     * @throws IllegalStateException if the policy row was not seeded
+     */
+    @Transactional(readOnly = true)
+    public void assertAgentRefundsEnabled() {
+        if (!load().isAgentRefundsEnabled()) {
+            throw new AgentRefundsOffException();
+        }
     }
 
     /**
@@ -219,6 +331,28 @@ public class RefundPolicyService {
         }
     }
 
+    /**
+     * Tells whether a product has enough reviews and none below the policy's rating. The customer's
+     * own review is left out, so nobody can change the answer for their own refund by reviewing.
+     *
+     * @param inventoryId product id
+     * @param customerId customer asking for the refund
+     * @return true when the record is clean. Always false when the rule is switched off
+     * @throws IllegalStateException if the policy row was not seeded
+     */
+    @Transactional(readOnly = true)
+    public boolean hasCleanRecord(UUID inventoryId, UUID customerId) {
+        RefundPolicy policy = load();
+        if (policy.getCleanRecordMinReviews() <= 0) {
+            return false;
+        }
+        List<ProductReview> others = productReviewRepository.findByInventoryItemId(inventoryId).stream()
+                .filter(review -> !review.getUser().getId().equals(customerId))
+                .toList();
+        return others.size() >= policy.getCleanRecordMinReviews()
+                && others.stream().allMatch(review -> review.getRating() >= policy.getCleanRecordMinRating());
+    }
+
     private boolean allFieldsMissing(UpdateRefundPolicyRequest request) {
         return request.autoRefundLimitPercent() == null
                 && request.refundWindowDays() == null
@@ -226,7 +360,10 @@ public class RefundPolicyService {
                 && request.maxPartialPercent() == null
                 && request.customerTerms() == null
                 && request.refundFollowUpLimit() == null
-                && request.orderFollowUpLimit() == null;
+                && request.orderFollowUpLimit() == null
+                && request.unresolvedHandoffTurns() == null
+                && request.cleanRecordMinReviews() == null
+                && request.cleanRecordMinRating() == null;
     }
 
     private void requireAdmin() {
@@ -238,5 +375,11 @@ public class RefundPolicyService {
     private RefundPolicy load() {
         return refundPolicyRepository.findById(POLICY_ID)
                 .orElseThrow(() -> new IllegalStateException("Refund policy is not seeded"));
+    }
+
+    private static void noteChange(List<String> changes, String field, Object oldValue, Object newValue) {
+        if (oldValue == null ? newValue != null : !oldValue.equals(newValue)) {
+            changes.add(field + " " + oldValue + " -> " + newValue);
+        }
     }
 }

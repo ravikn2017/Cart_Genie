@@ -51,7 +51,16 @@ Registration always creates a `CUSTOMER`. A role in the signup body is ignored. 
 
 ## Run
 
-Copy `.env.example` to `.env` at the repo root and fill in the keys. `.env` is gitignored. Java and the agent both read that file. A missing `AGENT_RECORDER_KEY` still lets the shop run; flight-record posts are refused.
+Copy `.env.example` to `.env` at the repo root and fill in the keys. `.env` is gitignored. Java and the agent both read that file. Create the JWT key pair once, then put the full paths in `.env`:
+
+```bash
+mkdir -p backend/keys keys
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out backend/keys/jwt-private.pem
+openssl pkey -in backend/keys/jwt-private.pem -pubout -out keys/jwt-public.pem
+chmod 600 backend/keys/jwt-private.pem
+```
+
+Set `JWT_PRIVATE_KEY_PATH` and `JWT_PUBLIC_KEY_PATH` to those full paths, and set `AGENT_EXCHANGE_KEY` to a long random value. Java and the agent refuse to start without their key files. A missing `AGENT_RECORDER_KEY` still lets the shop run; flight-record posts are refused. A missing `AGENT_EXCHANGE_KEY` issues no AGENT tokens. Assistant refunds start off. An admin turns them on from Admin → Policy.
 
 ### 1. Database and API
 
@@ -62,7 +71,7 @@ docker compose up -d
 mvn spring-boot:run
 ```
 
-Postgres listens on host port **5436** (database `cartgenie`, user `cartgenie`, password `cartgenie`). Flyway applies `V001` through `V015` on startup. The API is up when http://localhost:8095/actuator/health returns `{"status":"UP"}`.
+Postgres listens on host port **5436** (database `cartgenie`, user `cartgenie`, password `cartgenie`). Flyway applies `V001` through `V020` on startup. `V019` adds demo reviews from eight reviewer accounts that cannot log in. The API is up when http://localhost:8095/actuator/health returns `{"status":"UP"}`.
 
 ### 2. Agent
 
@@ -99,7 +108,7 @@ On startup the API creates two local users if those emails are missing:
 | `admin@cartgenie.local` | `admin123` | `ADMIN` |
 | `manager@cartgenie.local` | `manager123` | `STORE_MANAGER` |
 
-Those passwords and the JWT secret in `application.yml` are for this machine only.
+Those passwords are for this machine only. Java signs tokens with the private key at `JWT_PRIVATE_KEY_PATH`. The agent and `mcp-refund` hold only `JWT_PUBLIC_KEY_PATH`.
 
 Signup moves 50000 cents ($500) from `OPENING_FLOAT` to the new customer account. The admin and manager accounts are funded the same way. A signed-in customer can add more dummy funds on Wallet. There is no card and no customer-to-customer transfer.
 
@@ -161,7 +170,7 @@ flowchart TD
   Partial --> Money
 ```
 
-Admin Policy sets the rules the assistant uses: `autoRefundLimitPercent` (default 0), `refundWindowDays` (default 30), `allowPartialRefund` (default true), `maxPartialPercent` (default 50), `customerTerms`, `refundFollowUpLimit` (default 5), and `orderFollowUpLimit` (default 5). Customers read the public terms at Returns. A customer cannot read the staff refund-policy route.
+Admin Policy sets the rules the assistant uses: `autoRefundLimitPercent` (default 0), `refundWindowDays` (default 30), `allowPartialRefund` (default true), `maxPartialPercent` (default 50), `customerTerms`, `refundFollowUpLimit` (default 5), `orderFollowUpLimit` (default 5), `unresolvedHandoffTurns` (default 3, from 2 to 5), `cleanRecordMinReviews` (default 3, 0 turns the rule off), and `cleanRecordMinRating` (default 4). Customers read the public terms at Returns. A customer cannot read the staff refund-policy route.
 
 ## Shopping assistant
 
@@ -195,20 +204,21 @@ One chat turn:
 
 Conversation memory lasts for one visit and expires after 30 minutes idle (`SESSION_IDLE_SECONDS`, default `1800`). `POST /chat/end` drops the visit. An agent restart clears memory. CORS allows `http://localhost:5174` and `http://127.0.0.1:5174`.
 
-Hand off when the customer asks for a person, the ask is out of scope, the same need is unresolved after 3 assistant replies, frustration is flagged twice in a row, or shop data fails to load twice. During an active refund, out of scope, unresolved, and frustration do not hand off. Asking for a person, a repeated load error, or a stalled missing refund fact still can. The handoff text is filled by code with the customer's own words, what was tried, `SUPPORT_PHONE` (default `1-800-555-0199`), and the session id. After a handoff, later messages in that visit repeat the number and session id, and the model is not called again.
+Hand off when the customer asks for a person, the ask is out of scope, the same need is unresolved after `unresolvedHandoffTurns` messages in a row (admin policy, default 3), frustration is flagged twice in a row, or shop data fails to load twice. During an active refund, out of scope, unresolved, and frustration do not hand off. Asking for a person, a repeated load error, or a stalled missing refund fact still can. The handoff text is filled by code with the customer's own words, what was tried, `SUPPORT_PHONE` (default `1-800-555-0199`), and the session id. After a handoff, later messages in that visit repeat the number and session id, and the model is not called again.
 
 ### Refund path
 
-A refund-terms question ends at the reply. A refund request turns on refund mode until the refund is filed or cancelled. When the order, product, full return or partial amount, and reason are known, the assistant restates them and waits for the customer to confirm on a later turn.
+A refund-terms question ends at the reply. A refund request or a reported problem with an item turns on refund mode until the refund is filed, cancelled, or declined. When the customer keeps the item, the assistant asks how bad the problem is, then offers amounts from `autoRefundLimitPercent` and `maxPartialPercent`. A product with a clean review record gets a different offer: a return for a full refund first, and any partial refund waits for a store manager. Java enforces that wait. When the order, product, full return or partial amount, and reason are known, the assistant restates them and waits for the customer to confirm on a later turn.
 
 Code then checks that the order is in this customer's loaded orders, the status is `PAID`, `createdAt` is within `refundWindowDays`, the product is named or the order has one line, the reason is at least 20 characters, and a partial amount is within the line total and `maxPartialPercent`. A failed check becomes a reply.
 
-`file_refund` maps the proposal to the two shapes Java accepts, signs a 5-minute `AGENT` token, and calls `mcp-refund`. Java applies the window, partial cap, and `autoRefundLimitPercent`. Limit 0 sends every valid agent refund to a manager. A whole-order return sends no line and no amount. Returning one item out of several is refused before filing. If Java refuses a second refund, the reply names the items on that order and says an order can have only one refund.
+`file_refund` maps the proposal to the two shapes Java accepts, asks Java for a 5-minute `AGENT` token with the customer JWT and `AGENT_EXCHANGE_KEY`, and calls `mcp-refund`. Java signs the token. `mcp-refund` checks it with the public key before it posts the refund. Java applies the window, partial cap, and `autoRefundLimitPercent`. Limit 0 sends every valid agent refund to a manager. A whole-order return sends no line and no amount. Returning one item out of several is refused before filing. If Java refuses a second refund, the reply names the items on that order and says an order can have only one refund.
 
 ```mermaid
 sequenceDiagram
   participant C as Customer
   participant A as Agent
+  participant M as mcp-refund
   participant J as Java API
 
   C->>A: I want a refund for the mug
@@ -218,9 +228,13 @@ sequenceDiagram
   A-->>C: Restate the refund and wait
   C->>A: yes
   A->>A: validate_proposal
-  A->>A: sign AGENT JWT, start mcp-refund
-  A->>J: POST refund-requests with AGENT JWT
-  J-->>A: PENDING_APPROVAL or AUTO_APPROVED
+  A->>J: POST agent-token with customer JWT and exchange key
+  J-->>A: 5-minute AGENT JWT, signed by Java
+  A->>M: Start child, check tool pin, call file_refund_request
+  M->>M: Check AGENT JWT with the public key
+  M->>J: POST refund-requests with AGENT JWT
+  J-->>M: PENDING_APPROVAL or AUTO_APPROVED
+  M-->>A: Java's answer
   A-->>C: waiting for a manager, or money returned
 ```
 
@@ -251,7 +265,7 @@ An admin lists and opens saved turns on Admin → Turns. The list shows the cust
 
 Each `POST /chat` turn is traced in Langfuse when `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` are set. `LANGFUSE_BASE_URL` defaults to `https://cloud.langfuse.com`. Set `LANGFUSE_TRACING_ENABLED=false` to turn tracing off. The graph picture is `docs/shop_graph.png`.
 
-`OPENAI_API_KEY`, `JWT_SECRET`, `JAVA_API_BASE_URL`, `AGENT_RECORDER_KEY`, and the Langfuse keys come from the repo-root `.env`. A missing OpenAI key or a failed model call returns HTTP 503 with `The assistant could not reply.`
+`OPENAI_API_KEY`, `JWT_PUBLIC_KEY_PATH`, `JAVA_API_BASE_URL`, `AGENT_RECORDER_KEY`, `AGENT_EXCHANGE_KEY`, and the Langfuse keys come from the repo-root `.env`. A missing OpenAI key or a failed model call returns HTTP 503 with `The assistant could not reply.`
 
 More agent detail is in `agent/README.md`.
 
@@ -259,10 +273,10 @@ More agent detail is in `agent/README.md`.
 
 | Area | What works today |
 | --- | --- |
-| Shop API | JWT auth, inventory, cart, orders, dummy pay, staff refunds, agent refunds, reviews and likes, ledger, wallet top-up, refund policy, audit logs, agent flight records |
+| Shop API | RS256 JWT auth, Java-issued AGENT tokens, inventory, cart, orders, dummy pay, staff refunds, agent refunds, reviews and likes, ledger, wallet top-up, refund policy, agent-refunds kill switch, audit logs, agent flight records |
 | Shop UI | Home, catalog, product, cart, checkout, orders, wallet, returns, terms, inventory, refunds, admin, customer assistant dock |
 | Agent | LangGraph visit memory, live Java reads, handoff, MCP refund filing, Langfuse tracing, saved flight records |
-| Not in this build | AGENT token issued by Java, key pair, kill switch, hash-chained audit, multi-agent order and refund subgraphs |
+| Not in this build | Hash-chained audit, multi-agent order and refund subgraphs |
 
 ## API
 
@@ -308,11 +322,13 @@ A missing token is 401. The wrong role is 403. A customer opening another custom
 - `GET /users` and `PATCH /users/{id}/role` (not their own role)
 - `DELETE /product-reviews/{id}`
 - `PATCH /refund-policy`
+- `PUT /refund-policy/agent-refunds` — `{ "enabled": false, "reason": "..." }`
 
 ### Agent service
 
+- `POST /auth/agent-token` — customer JWT plus `X-Agent-Exchange-Key`. Returns a 5-minute AGENT token
 - `POST /agent-turns` — `AGENT_RECORDER` key only
-- `GET /agent/refund-policy` — `AGENT` token only. The agent token is not issued yet
+- `GET /agent/refund-policy` — `AGENT` token only
 
 ## API catalog
 

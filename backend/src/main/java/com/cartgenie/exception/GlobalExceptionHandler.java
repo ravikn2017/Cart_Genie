@@ -77,6 +77,28 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * Handles a refund the assistant tried while the kill switch is off.
+     *
+     * @param ex the exception
+     * @param request current request
+     * @return a 403 response with code {@code AGENT_REFUNDS_OFF}
+     */
+    @ExceptionHandler(AgentRefundsOffException.class)
+    public ResponseEntity<ErrorResponse> handleAgentRefundsOff(
+            AgentRefundsOffException ex,
+            HttpServletRequest request
+    ) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(
+                ErrorResponse.of(
+                        HttpStatus.FORBIDDEN,
+                        ex.getMessage(),
+                        request.getRequestURI(),
+                        AgentRefundsOffException.CODE
+                )
+        );
+    }
+
+    /**
      * Handles a missing record.
      *
      * @param ex the exception

@@ -3,6 +3,7 @@ package com.cartgenie.service;
 import com.cartgenie.config.AdminProperties;
 import com.cartgenie.config.ManagerProperties;
 import com.cartgenie.config.ShopDefaults;
+import com.cartgenie.dto.AgentTokenResponse;
 import com.cartgenie.dto.AuthResponse;
 import com.cartgenie.dto.LoginRequest;
 import com.cartgenie.dto.RefreshTokenRequest;
@@ -23,8 +24,10 @@ import com.cartgenie.repository.UserRepository;
 import com.cartgenie.security.CartGenieUserDetails;
 import com.cartgenie.security.CurrentUser;
 import com.cartgenie.security.JwtService;
+import com.cartgenie.security.KeysMatch;
 import java.time.Instant;
 import java.util.Locale;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -44,6 +47,8 @@ public class AuthService {
     private final CurrentUser currentUser;
     private final AdminProperties adminProperties;
     private final ManagerProperties managerProperties;
+    private final RefundPolicyService refundPolicyService;
+    private final String exchangeKey;
 
     public AuthService(
             UserRepository userRepository,
@@ -55,7 +60,9 @@ public class AuthService {
             AuditService auditService,
             CurrentUser currentUser,
             AdminProperties adminProperties,
-            ManagerProperties managerProperties
+            ManagerProperties managerProperties,
+            RefundPolicyService refundPolicyService,
+            @Value("${app.agent-exchange.key:}") String exchangeKey
     ) {
         this.userRepository = userRepository;
         this.accountRepository = accountRepository;
@@ -67,6 +74,8 @@ public class AuthService {
         this.currentUser = currentUser;
         this.adminProperties = adminProperties;
         this.managerProperties = managerProperties;
+        this.refundPolicyService = refundPolicyService;
+        this.exchangeKey = exchangeKey == null ? "" : exchangeKey.trim();
     }
 
     /**
@@ -132,6 +141,33 @@ public class AuthService {
         // old one.
         refreshTokenRepository.flush();
         return issueTokens(user);
+    }
+
+    /**
+     * Issues a 5-minute AGENT token for the customer on the login token.
+     *
+     * <p>The role on the token must be exactly {@code CUSTOMER}. An admin is not a customer for
+     * this check, even though the role hierarchy would let an admin pass {@code hasRole('CUSTOMER')}.
+     * An AGENT token is refused too, so a stolen one cannot renew itself.
+     *
+     * @param providedExchangeKey key from {@code X-Agent-Exchange-Key}
+     * @return the AGENT token and its expiry
+     * @throws ForbiddenException if the role is not CUSTOMER or the exchange key does not match
+     * @throws com.cartgenie.exception.AgentRefundsOffException if assistant refunds are switched off
+     */
+    @Transactional(readOnly = true)
+    public AgentTokenResponse issueAgentToken(String providedExchangeKey) {
+        CartGenieUserDetails details = currentUser.requireDetails();
+        if (details.getRole() != Role.CUSTOMER) {
+            throw new ForbiddenException("Customer role required");
+        }
+        String provided = providedExchangeKey == null ? "" : providedExchangeKey.trim();
+        if (exchangeKey.isEmpty() || provided.isEmpty() || !KeysMatch.keysMatch(provided, exchangeKey)) {
+            throw new ForbiddenException("Agent exchange key required");
+        }
+        refundPolicyService.assertAgentRefundsEnabled();
+        String token = jwtService.generateAgentToken(details.getId(), details.getUsername());
+        return new AgentTokenResponse(token, jwtService.agentTokenExpiresAt());
     }
 
     /**

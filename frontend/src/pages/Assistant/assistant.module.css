@@ -1,3 +1,5 @@
+/* Styles for AssistantPage. The chat itself is styled in assistantChat.module.css. */
+
 .page {
   display: flex;
   flex-direction: column;

@@ -10,7 +10,6 @@ from langgraph.graph import END, START, StateGraph
 from config import (
     FRUSTRATION_HANDOFF_COUNT,
     LOAD_ERROR_HANDOFF_COUNT,
-    UNRESOLVED_HANDOFF_TURNS,
 )
 from nodes.assistant import assistant
 from nodes.bind_customer import bind_customer
@@ -18,7 +17,7 @@ from nodes.explain_result import explain_result
 from nodes.file_refund import file_refund
 from nodes.handoff import handoff
 from nodes.load_shop_context import load_shop_context
-from refund.checks import validate_proposal
+from refund.checks import unresolved_handoff_turns, validate_proposal
 from state.agent_state import AgentState
 
 
@@ -55,7 +54,7 @@ def route_after_assistant(state: AgentState) -> str:
         return END
     if state.get("out_of_scope"):
         return "handoff"
-    if int(state.get("unresolved_turns") or 0) >= UNRESOLVED_HANDOFF_TURNS:
+    if int(state.get("unresolved_turns") or 0) >= unresolved_handoff_turns(state):
         return "handoff"
     if int(state.get("frustration_count") or 0) >= FRUSTRATION_HANDOFF_COUNT:
         return "handoff"

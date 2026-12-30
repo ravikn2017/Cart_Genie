@@ -5,6 +5,7 @@ import { getErrorMessage } from '@/services/httpClient';
 import type { PublicRefundPolicy } from '@/types/shop';
 import styles from './returns.module.css';
 
+/** The public return policy. The rules come from the API, as set on the Admin page. */
 export default function ReturnsPage() {
   const [terms, setTerms] = useState<PublicRefundPolicy | null>(null);
   const [error, setError] = useState('');

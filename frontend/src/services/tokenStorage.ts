@@ -1,6 +1,12 @@
+/**
+ * Keeps the sign-in tokens in sessionStorage, so each tab has its own session and
+ * closing the tab ends it.
+ */
+
 const ACCESS_TOKEN_KEY = 'cg_access_token';
 const REFRESH_TOKEN_KEY = 'cg_refresh_token';
 
+/** Removes any copies from localStorage, which all tabs share and which outlives them. */
 function clearSharedCopies(): void {
   localStorage.removeItem(ACCESS_TOKEN_KEY);
   localStorage.removeItem(REFRESH_TOKEN_KEY);
@@ -28,6 +34,7 @@ export function clearTokens(): void {
   sessionStorage.removeItem(REFRESH_TOKEN_KEY);
 }
 
+/** True when both tokens are saved. They may still have expired. */
 export function hasStoredTokens(): boolean {
   return Boolean(getAccessToken() && getRefreshToken());
 }

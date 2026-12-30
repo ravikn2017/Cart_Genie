@@ -7,6 +7,7 @@ import type { Account, LedgerEntry } from '@/types/shop';
 import { dollarsToCents, formatCents, formatWhen, notifyMoneyMoved, statusLabel } from '@/utils/money';
 import styles from './wallet.module.css';
 
+/** The user's balance, a form to add practice money, and their list of transfers. */
 export default function WalletPage() {
   const [account, setAccount] = useState<Account | null>(null);
   const [ledger, setLedger] = useState<LedgerEntry[]>([]);
@@ -25,6 +26,7 @@ export default function WalletPage() {
       });
   };
 
+  // Reload whenever money moves elsewhere in the app.
   useEffect(() => {
     load();
     window.addEventListener('cg-money-moved', load);
@@ -78,6 +80,7 @@ export default function WalletPage() {
       <div className={styles.list}>
         {ledger.length === 0 && account ? <p className={styles.lead}>No transfers yet.</p> : null}
         {ledger.map((entry) => {
+          // Money into this account is "In". Everything else is "Out".
           const incoming = account ? entry.toAccountId === account.id : false;
           return (
             <article key={entry.id} className={styles.row}>

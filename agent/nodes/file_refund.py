@@ -1,11 +1,13 @@
 """File a confirmed refund through the refund MCP server.
 
 The graph runs this only after the customer confirmed and `validate_proposal`
-passed. This node checks the proposal again, mints a short agent token, and
-calls `file_refund_request`. `explain_result` then writes the customer sentence.
+passed. This node checks the proposal again, asks Java for a short agent token,
+and calls `file_refund_request`. `explain_result` then writes the customer sentence.
 """
 
+from config import support_phone
 from mcp_client.refund_client import file_refund_request
+from refund.agent_token import request_agent_token
 from refund.checks import (
     correct_whole_order_flag,
     find_order,
@@ -14,7 +16,6 @@ from refund.checks import (
     order_item_label,
     validate_proposal,
 )
-from refund.stand_in_token import mint_agent_token
 from state.agent_state import AgentState
 
 TOOL_CONSTRAINT_REPLY = "The refund could not be filed. You can talk to a person."
@@ -50,13 +51,15 @@ def file_refund(state: AgentState) -> dict:
             "blocked_by": ["input_validation"],
         }
 
-    try:
-        # The customer token is exchanged for a short token that can file this refund.
-        agent_token = mint_agent_token(str(state.get("access_token") or ""))
-    except Exception:
-        call["status"] = None
-        return _failed(call, "tool_constraint", TOOL_CONSTRAINT_REPLY)
+    # Ask Java just before the child starts, so the 5 minutes begin as late as possible.
+    # Keep the token local. Graph state is traced to Langfuse.
+    token_result = request_agent_token(str(state.get("access_token") or ""))
+    if not token_result.get("ok"):
+        if token_result.get("code") == "AGENT_REFUNDS_OFF":
+            return _failed(call, "backend_policy", switch_off_reply(str(state.get("session_id") or "")))
+        return _failed(call, "backend_policy", BACKEND_POLICY_REPLY)
 
+    agent_token = str(token_result.get("token") or "")
     result = file_refund_request(
         agent_token,
         str(proposal.get("order_id") or ""),
@@ -96,6 +99,13 @@ def file_refund(state: AgentState) -> dict:
             "pending_refund": None,
             "tool_calls": [call],
         }
+    if _switch_off(result):
+        return _failed(
+            call,
+            "backend_policy",
+            switch_off_reply(str(state.get("session_id") or "")),
+            body=result.get("body"),
+        )
     if http_status == 409:
         return _failed(
             call,
@@ -106,6 +116,22 @@ def file_refund(state: AgentState) -> dict:
     message = str(result.get("message") or "")
     safe = _safe_java_reason(http_status, message)
     return _failed(call, "backend_policy", safe, body=result.get("body"))
+
+
+# Kill switch reply. Chat stays open. Do not mention a switch.
+def switch_off_reply(session_id: str) -> str:
+    session = session_id.strip() or "unknown"
+    return (
+        f"I can't file refunds in chat right now. Please call {support_phone()} "
+        f"and mention session {session}."
+    )
+
+
+def _switch_off(result: dict) -> bool:
+    if result.get("code") == "AGENT_REFUNDS_OFF":
+        return True
+    body = result.get("body")
+    return isinstance(body, dict) and body.get("code") == "AGENT_REFUNDS_OFF"
 
 
 # Called on HTTP 409. Names the order by its items, not by the order id.

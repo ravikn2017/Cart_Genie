@@ -1,9 +1,9 @@
 """Call the refund MCP server after the tool list matches the pin.
 
-`file_refund` first calls `mint_agent_token` in `refund/stand_in_token.py`.
-That function reads the customer's login JWT, then the assistant signs a new
-JWT with the same `JWT_SECRET` Java uses. The new token is short-lived: it
-expires in 5 minutes and is not saved.
+`file_refund` first asks Java for a short AGENT token. Java signs that token
+with the private key. This client starts `mcp-refund` as a child process,
+checks the allowlist and `tool_pin.json`, then calls `file_refund_request`.
+The token stays in the child environment. It is not sent as a tool argument.
 
 The AGENT token comprises:
 - `sub`: the customer's email, copied from the customer token
@@ -14,12 +14,7 @@ The AGENT token comprises:
 
 A customer token cannot file a refund. Java accepts a refund post from an
 AGENT token, a store manager, or an admin. The MCP server checks the AGENT
-token, then sends it to Java as `Authorization: Bearer ...`.
-
-`file_refund` then calls `file_refund_request` with that AGENT token. This
-client starts `mcp-refund` as a child process, checks the allowlist and
-`tool_pin.json`, then calls `file_refund_request`. The token stays in the
-child environment. It is not sent as a tool argument.
+token with the public key, then sends it to Java as `Authorization: Bearer ...`.
 """
 
 import asyncio
@@ -31,7 +26,7 @@ from typing import Any
 
 from mcp import Client, StdioServerParameters
 
-from config import java_api_base_url, jwt_secret
+from config import java_api_base_url, jwt_public_key_path
 
 # The server may advertise only this tool. Any other list stops the refund.
 ALLOWED_TOOL = "file_refund_request"
@@ -73,8 +68,14 @@ def load_pin() -> dict[str, Any]:
     return json.loads(PIN_PATH.read_text(encoding="utf-8"))
 
 
-# Shared failure shape. file_refund reads kind and http_status to choose the customer reply.
-def _error(kind: str, message: str, http_status: int | None = None) -> dict[str, Any]:
+# Shared failure shape. file_refund reads kind, http_status, and code to choose the customer reply.
+def _error(
+    kind: str,
+    message: str,
+    http_status: int | None = None,
+    body: dict[str, Any] | None = None,
+    code: str | None = None,
+) -> dict[str, Any]:
     return {
         "ok": False,
         "kind": kind,
@@ -83,7 +84,8 @@ def _error(kind: str, message: str, http_status: int | None = None) -> dict[str,
         "status": None,
         "refund_id": None,
         "amount_cents": None,
-        "body": None,
+        "body": body,
+        "code": code,
     }
 
 
@@ -98,6 +100,7 @@ def _success(http_status: int, body: dict[str, Any]) -> dict[str, Any]:
         "refund_id": str(body.get("id") or ""),
         "amount_cents": body.get("amountCents"),
         "body": body,
+        "code": None,
     }
 
 
@@ -140,12 +143,12 @@ async def _file_refund_async(
         command=sys.executable,
         args=["-m", "app.server"],
         cwd=str(MCP_DIR),
-        # Only the refund server's needs. OpenAI and recorder keys stay out of the child.
-        # AGENT_TOKEN is the 5-minute JWT the assistant just signed for this customer.
-        # JWT_SECRET lets the child verify that signature before it posts to Java.
+        # Only the refund server's needs. OpenAI, recorder, and exchange keys stay out of the child.
+        # AGENT_TOKEN is the 5-minute JWT Java just issued for this customer.
+        # JWT_PUBLIC_KEY_PATH lets the child check that signature before it posts to Java.
         env={
             "AGENT_TOKEN": agent_token,
-            "JWT_SECRET": jwt_secret(),
+            "JWT_PUBLIC_KEY_PATH": jwt_public_key_path(),
             "JAVA_API_BASE_URL": java_api_base_url(),
         },
     )
@@ -178,16 +181,16 @@ async def _file_refund_async(
             return _success(http_status, body)
         if http_status in (400, 401, 403, 404, 409):
             message = str(body.get("message") or "The refund could not be filed.")
-            return _error("backend_policy", message, http_status)
+            code = body.get("code") if isinstance(body.get("code"), str) else None
+            return _error("backend_policy", message, http_status, body=body, code=code)
         if getattr(result, "is_error", False):
             return _error("backend_policy", "The refund could not be filed.", http_status or None)
         # An unclear result must not claim the refund failed. The filing may still have gone through.
         return _error("timeout", "I could not confirm whether it was filed.", http_status or None)
 
 
-# Called by file_refund after mint_agent_token. agent_token is the signed AGENT JWT,
-# not the customer's login token. Always returns a result dict. A crash becomes a
-# timeout, not an exception.
+# Called by file_refund after Java issues the AGENT token. Always returns a result dict.
+# A crash becomes a timeout, not an exception.
 def file_refund_request(
     agent_token: str,
     order_id: str,

@@ -1,10 +1,21 @@
 import { createTheme } from '@mui/material/styles';
 import type { ThemeMode } from '@/hooks/useThemeMode';
 
+/**
+ * Builds the MUI theme for light or dark mode.
+ *
+ * Many of these colours also exist as CSS variables in global.css. When you
+ * change a shared colour, change it in both files.
+ *
+ * @param mode light or dark
+ * @returns the MUI theme used by AppTheme
+ */
 export function createAppTheme(mode: ThemeMode) {
   const dark = mode === 'dark';
 
   return createTheme({
+    // Primary is gold in dark mode and forest green in light mode.
+    // Success, warning, error, and info also colour the status pills.
     palette: {
       mode,
       primary: {
@@ -28,6 +39,7 @@ export function createAppTheme(mode: ThemeMode) {
       error: { main: dark ? '#ff8a80' : '#a33b32' },
       info: { main: dark ? '#9ecbff' : '#2458a6' },
     },
+    // Outfit for body text, Fraunces for headings.
     typography: {
       fontFamily: '"Outfit", sans-serif',
       h1: { fontFamily: '"Fraunces", Georgia, serif', fontWeight: 560, letterSpacing: '-0.03em' },
@@ -37,7 +49,9 @@ export function createAppTheme(mode: ThemeMode) {
       button: { fontWeight: 600 },
     },
     shape: { borderRadius: 16 },
+    // Changes to MUI's default component styles, applied across the shop.
     components: {
+      // Page background: a flat colour with two soft glows at the top corners.
       MuiCssBaseline: {
         styleOverrides: {
           body: {
@@ -49,11 +63,13 @@ export function createAppTheme(mode: ThemeMode) {
           },
         },
       },
+      // Pill-shaped buttons, without MUI's default all-caps labels.
       MuiButton: {
         styleOverrides: {
           root: { textTransform: 'none', borderRadius: 999 },
         },
       },
+      // Remove the lighter overlay MUI adds to raised surfaces in dark mode.
       MuiPaper: {
         styleOverrides: {
           root: { backgroundImage: 'none' },
@@ -61,7 +77,19 @@ export function createAppTheme(mode: ThemeMode) {
       },
       MuiChip: {
         styleOverrides: {
-          root: { fontWeight: 600 },
+          root: {
+            fontWeight: 600,
+            // In dark mode, warning and primary are the same gold, so a pending
+            // pill would look like the Approve button. Use copper instead.
+            ...(dark
+              ? {
+                  '&.MuiChip-filled.MuiChip-colorWarning': {
+                    backgroundColor: '#c46b2c',
+                    color: '#fff6ea',
+                  },
+                }
+              : {}),
+          },
         },
       },
     },

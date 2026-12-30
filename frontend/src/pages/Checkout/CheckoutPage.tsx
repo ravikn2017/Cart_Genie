@@ -7,6 +7,10 @@ import { checkoutCart } from '@/services/orderApi';
 import { cartTotalCents, formatCents } from '@/utils/money';
 import styles from '../Cart/cart.module.css';
 
+/**
+ * Reviews the cart and places the order. This takes the stock but no money. The
+ * customer pays on the order page, which opens next.
+ */
 export default function CheckoutPage() {
   const navigate = useNavigate();
   const { cart, refresh } = useCart();
@@ -20,6 +24,7 @@ export default function CheckoutPage() {
     setIsPlacing(true);
     try {
       const order = await checkoutCart();
+      // The API has emptied the cart, so update the count in the header.
       await refresh();
       navigate(`/orders/${order.id}`);
     } catch (err) {
