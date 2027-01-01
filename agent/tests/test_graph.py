@@ -25,8 +25,6 @@ def invoke_chat(message: str, token: str = "", **state) -> dict:
         "handed_off": False,
         "pending_refund": None,
         "refund_proposal": None,
-        "refund_confirmed": False,
-        "refund_ready": False,
     }
     payload.update(state)
     return compiled_graph.invoke(payload)

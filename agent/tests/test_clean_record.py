@@ -3,7 +3,7 @@ import pytest
 from refund.offer import has_clean_record
 from tests.conftest import AGENT_POLICY, CUSTOMER_A, MUG_ID, mug_line, refund_proposal, structured_turn
 from tests.test_refund import MULTI_ITEM_ORDER
-from tests.test_refund_offer import chat, keep
+from tests.test_refund_offer import CLICK_YES, chat, keep
 
 
 def reviews(*ratings: int, own: int | None = None) -> list[dict]:
@@ -46,7 +46,7 @@ def test_clean_record_suggests_a_return_and_files_it_in_full(monkeypatch, clean_
                 "Ok, I will return it",
                 structured_turn("Ok.", answered=False, refund_proposal=refund_proposal(keep_item=False)),
             ),
-            ("Yes", structured_turn("Filing.", refund_confirmed=True)),
+            CLICK_YES,
         ],
     )
     assert "returning it for a full refund of $12.00, once a store manager approves it" in replies[0]
@@ -64,7 +64,7 @@ def test_clean_record_keep_files_a_partial_for_a_manager(monkeypatch, clean_mug,
             ("It is cracked right through, I will keep it", BROKEN),
             ("No, I want to keep it", structured_turn("How much, up to $6.00?", answered=False, refund_proposal=keep())),
             ("360 cents", structured_turn("Ok.", answered=False, refund_proposal=keep(amount_cents=360))),
-            ("Yes", structured_turn("Filing.", refund_confirmed=True)),
+            CLICK_YES,
         ],
     )
     assert replies[1] == "How much, up to $6.00?"
@@ -101,7 +101,7 @@ def test_poor_record_keeps_the_right_away_offer(monkeypatch, shop, filed) -> Non
         [
             ("It is cracked, I will keep it", BROKEN),
             ("30% is fine", structured_turn("Ok.", answered=False, refund_proposal=keep(amount_cents=360))),
-            ("Yes", structured_turn("Filing.", refund_confirmed=True)),
+            CLICK_YES,
         ],
     )
     assert "$3.60 (30% of its price) back right away" in replies[0]

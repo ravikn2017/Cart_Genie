@@ -174,7 +174,7 @@ Admin Policy sets the rules the assistant uses: `autoRefundLimitPercent` (defaul
 
 ## Shopping assistant
 
-Shop Assistant is for signed-in customers only. It calls `POST http://127.0.0.1:8090/chat` with the customer JWT and a session id. It cannot place orders or pay. A confirmed refund is filed by Java through the `mcp-refund` child process.
+Shop Assistant is for signed-in customers only. It calls `POST http://127.0.0.1:8090/chat` with the customer JWT and a session id. It cannot place orders or pay. A refund is filed only after the customer clicks Yes on the refund card, which calls `POST /chat/refund-decision`. Java files it through the `mcp-refund` child process.
 
 ```mermaid
 flowchart TD
@@ -184,10 +184,12 @@ flowchart TD
   SignedIn -->|yes| Already{"Already handed off?"}
   Already -->|yes| Handoff["handoff: repeat support number"]
   Already -->|no| Load["load_shop_context from Java"]
-  Load --> Assistant["assistant: only LLM node"]
+  Click["POST /chat/refund-decision"] -->|"No: cancel, no graph run"| End
+  Click -->|"Yes, with an active card id"| Bind
+  Load -->|"Yes click"| File["file_refund: checks, then MCP"]
+  Load -->|"typed message"| Assistant["assistant: only LLM node"]
   Assistant --> Route{"Code routes the turn"}
   Route -->|person, stall, or stuck| Handoff
-  Route -->|confirmed and checks pass| File["file_refund via MCP"]
   File --> Explain["explain_result"]
   Route -->|reply or refund checklist| End["Return reply"]
   Explain --> End
@@ -200,7 +202,7 @@ One chat turn:
 2. The door loads prior messages, counters, and any pending refund for that customer and session id.
 3. `load_shop_context` reads catalog, reviews, this customer's orders, and refund terms from Java again.
 4. `assistant` asks `gpt-6-luna` for a structured turn: reply text, flags, and an optional refund proposal. Reasoning effort is `none`.
-5. Code decides whether to reply, hand off, or file a refund through MCP. The model does not call Java.
+5. Code decides whether to reply or hand off. When a refund is ready, the reply comes with a refund card. The model does not call Java and cannot file a refund.
 
 Conversation memory lasts for one visit and expires after 30 minutes idle (`SESSION_IDLE_SECONDS`, default `1800`). `POST /chat/end` drops the visit. An agent restart clears memory. CORS allows `http://localhost:5174` and `http://127.0.0.1:5174`.
 
@@ -208,9 +210,11 @@ Hand off when the customer asks for a person, the ask is out of scope, the same 
 
 ### Refund path
 
-A refund-terms question ends at the reply. A refund request or a reported problem with an item turns on refund mode until the refund is filed, cancelled, or declined. When the customer keeps the item, the assistant asks how bad the problem is, then offers amounts from `autoRefundLimitPercent` and `maxPartialPercent`. A product with a clean review record gets a different offer: a return for a full refund first, and any partial refund waits for a store manager. Java enforces that wait. When the order, product, full return or partial amount, and reason are known, the assistant restates them and waits for the customer to confirm on a later turn.
+A refund-terms question ends at the reply. A refund request or a reported problem with an item turns on refund mode until the refund is filed, cancelled, or declined. When the customer keeps the item, the assistant asks how bad the problem is, then offers amounts from `autoRefundLimitPercent` and `maxPartialPercent`. A product with a clean review record gets a different offer: a return for a full refund first, and any partial refund waits for a store manager. Java enforces that wait. When the order, product, full return or partial amount, and reason are known, the chat shows a refund card with the item, amount, whether it goes back, the reason, a link to the terms, and Yes and No buttons.
 
-Code then checks that the order is in this customer's loaded orders, the status is `PAID`, `createdAt` is within `refundWindowDays`, the product is named or the order has one line, the reason is at least 20 characters, and a partial amount is within the line total and `maxPartialPercent`. A failed check becomes a reply.
+Only a click files the refund. Each card has a one-time id, and a changed refund gets a new one, so an old card cannot approve a new amount. A Yes files the stored refund without calling the model. A No cancels it and the chat continues. A typed "yes" files nothing and points at the buttons.
+
+Before the card is shown, and again after a Yes, code checks that the order is in this customer's loaded orders, the status is `PAID`, `createdAt` is within `refundWindowDays`, the product is named or the order has one line, the reason is at least 20 characters, and a partial amount is within the line total and `maxPartialPercent`. A failed check becomes a reply.
 
 `file_refund` maps the proposal to the two shapes Java accepts, asks Java for a 5-minute `AGENT` token with the customer JWT and `AGENT_EXCHANGE_KEY`, and calls `mcp-refund`. Java signs the token. `mcp-refund` checks it with the public key before it posts the refund. Java applies the window, partial cap, and `autoRefundLimitPercent`. Limit 0 sends every valid agent refund to a manager. A whole-order return sends no line and no amount. Returning one item out of several is refused before filing. If Java refuses a second refund, the reply names the items on that order and says an order can have only one refund.
 
@@ -225,8 +229,8 @@ sequenceDiagram
   A->>J: Load orders, catalog, refund terms
   A-->>C: Ask for the missing fact
   C->>A: Order, item, reason, amount
-  A-->>C: Restate the refund and wait
-  C->>A: yes
+  A-->>C: Refund card with Yes and No
+  C->>A: Click Yes with the card id
   A->>A: validate_proposal
   A->>J: POST agent-token with customer JWT and exchange key
   J-->>A: 5-minute AGENT JWT, signed by Java
@@ -240,7 +244,7 @@ sequenceDiagram
 
 ### Flight record
 
-Each signed-in `POST /chat` turn leaves one record. `main.py` creates `turn_id` and the time. The graph records Java reads, the exact context the model saw, tool calls, refund result, `blocked_by`, and injection-marker findings. A finding is recorded, not blocked. After the graph returns, the agent masks JWTs, posts the record to Java `POST /api/v1/agent-turns` with `X-Agent-Recorder-Key`, and still returns only `{ "reply": "..." }` if the save fails. A signed-out turn is not saved. The saved record contains no JWT.
+Each signed-in `POST /chat` turn and each click on a refund card leaves one record. A click is stored as `refund_decision`, and a refused card as `refund_confirmation` in `blocked_by`. `main.py` creates `turn_id` and the time. The graph records Java reads, the exact context the model saw, tool calls, refund result, `blocked_by`, and injection-marker findings. A finding is recorded, not blocked. After the graph returns, the agent masks JWTs, posts the record to Java `POST /api/v1/agent-turns` with `X-Agent-Recorder-Key`, and still returns the reply if the save fails. A signed-out turn is not saved. The saved record contains no JWT.
 
 ```mermaid
 sequenceDiagram

@@ -9,7 +9,16 @@ import {
   type ReactNode,
 } from 'react';
 import { useAuth } from '@/hooks/useAuth';
-import { assistantErrorMessage, chat, endSession } from '@/services/assistantApi';
+import {
+  assistantErrorMessage,
+  chat,
+  decideRefund,
+  endSession,
+  isSignInReply,
+  type AssistantReply,
+  type RefundCard,
+  type RefundDecision,
+} from '@/services/assistantApi';
 import { getAccessToken } from '@/services/tokenStorage';
 
 /** One message in the chat window. */
@@ -23,18 +32,26 @@ export interface ChatMessage {
 interface AssistantContextValue {
   messages: ChatMessage[];
   isThinking: boolean;
+  /** The refund waiting for a click, or null. */
+  refundCard: RefundCard | null;
   send: (text: string) => Promise<void>;
+  answerRefund: (decision: RefundDecision) => Promise<void>;
   startVisit: () => void;
   endVisit: () => Promise<void>;
   startFresh: () => Promise<void>;
 }
 
 const GREETING =
-  'I can answer from the shop catalog, reviews, your orders, and the refund terms. After you confirm, I can file a refund. I cannot place orders or pay.';
+  'I can answer from the shop catalog, reviews, your orders, and the refund terms. After you click Yes on the refund card, I can file a refund. I cannot place orders or pay.';
 
 // The chat is kept in sessionStorage, so it survives a page reload.
 const SESSION_KEY = 'cg_assistant_session';
 const MESSAGES_KEY = 'cg_assistant_messages';
+const REFUND_CARD_KEY = 'cg_assistant_refund_card';
+
+// Button labels, also shown as the customer's message. Must match DECISION_TEXT in agent/app/main.py.
+export const REFUND_YES = 'Yes, file this refund';
+export const REFUND_NO = 'No, cancel';
 
 const AssistantContext = createContext<AssistantContextValue | undefined>(undefined);
 
@@ -72,6 +89,19 @@ function storeMessages(messages: ChatMessage[]): void {
   sessionStorage.setItem(MESSAGES_KEY, JSON.stringify(messages));
 }
 
+/** Restores a waiting refund card. The assistant refuses it if it is no longer active. */
+function loadStoredCard(): RefundCard | null {
+  if (!sessionStorage.getItem(SESSION_KEY)) {
+    return null;
+  }
+  try {
+    const card = JSON.parse(sessionStorage.getItem(REFUND_CARD_KEY) ?? 'null') as RefundCard | null;
+    return card && typeof card.id === 'string' && Array.isArray(card.notes) ? card : null;
+  } catch {
+    return null;
+  }
+}
+
 function isCustomer(role: string | undefined): boolean {
   return role === 'CUSTOMER';
 }
@@ -87,6 +117,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const { user, isLoading: authLoading } = useAuth();
   const [messages, setMessages] = useState<ChatMessage[]>(loadStoredMessages);
   const [isThinking, setIsThinking] = useState(false);
+  const [refundCard, setRefundCard] = useState<RefundCard | null>(loadStoredCard);
   const sessionIdRef = useRef<string | null>(sessionStorage.getItem(SESSION_KEY));
   // The customer's last token, needed to close the chat after sign-out clears it.
   const tokenRef = useRef<string | null>(getAccessToken());
@@ -102,12 +133,21 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     storeMessages(messages);
   }, [messages]);
 
+  useEffect(() => {
+    if (refundCard) {
+      sessionStorage.setItem(REFUND_CARD_KEY, JSON.stringify(refundCard));
+    } else {
+      sessionStorage.removeItem(REFUND_CARD_KEY);
+    }
+  }, [refundCard]);
+
   // Forget the chat in this browser and show the greeting again.
   const resetLocalVisit = useCallback(() => {
     sessionIdRef.current = null;
     sessionStorage.removeItem(SESSION_KEY);
     sessionStorage.removeItem(MESSAGES_KEY);
     setMessages(greetingMessages());
+    setRefundCard(null);
     setIsThinking(false);
   }, []);
 
@@ -146,7 +186,40 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     }
   }, [authLoading, customer, endVisit]);
 
-  // Show the user's message at once, then add the reply or an error message.
+  // Show the user's line at once, then add the reply or an error message.
+  const exchange = useCallback(async (text: string, request: () => Promise<AssistantReply>) => {
+    const visit = sessionIdRef.current;
+    setMessages((current) => [...current, { id: crypto.randomUUID(), role: 'user', text }]);
+    setIsThinking(true);
+    try {
+      const answer = await request();
+      if (sessionIdRef.current !== visit) {
+        return; // The visit ended while waiting. Do not put its card or reply in the next one.
+      }
+      setMessages((current) => [
+        ...current,
+        { id: crypto.randomUUID(), role: 'assistant', text: answer.reply },
+      ]);
+      // Every accepted answer says which card is active. A rejected token leaves the card as it was.
+      if (!isSignInReply(answer)) {
+        setRefundCard(answer.confirmation ?? null);
+      }
+    } catch (error) {
+      if (sessionIdRef.current !== visit) {
+        return;
+      }
+      // Keep the card. If the click did arrive, the assistant refuses the same card a second time.
+      setMessages((current) => [
+        ...current,
+        { id: crypto.randomUUID(), role: 'assistant', text: assistantErrorMessage(error) },
+      ]);
+    } finally {
+      if (sessionIdRef.current === visit) {
+        setIsThinking(false);
+      }
+    }
+  }, []);
+
   const send = useCallback(async (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || isThinking || !customer) {
@@ -157,24 +230,18 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     if (!sessionId) {
       return;
     }
-    const userMessage: ChatMessage = { id: crypto.randomUUID(), role: 'user', text: trimmed };
-    setMessages((current) => [...current, userMessage]);
-    setIsThinking(true);
-    try {
-      const reply = await chat(trimmed, sessionId);
-      setMessages((current) => [
-        ...current,
-        { id: crypto.randomUUID(), role: 'assistant', text: reply },
-      ]);
-    } catch (error) {
-      setMessages((current) => [
-        ...current,
-        { id: crypto.randomUUID(), role: 'assistant', text: assistantErrorMessage(error) },
-      ]);
-    } finally {
-      setIsThinking(false);
+    await exchange(trimmed, () => chat(trimmed, sessionId));
+  }, [customer, exchange, isThinking, startVisit]);
+
+  // The customer clicked Yes or No on the refund card.
+  const answerRefund = useCallback(async (decision: RefundDecision) => {
+    const sessionId = sessionIdRef.current;
+    if (!refundCard || isThinking || !customer || !sessionId) {
+      return;
     }
-  }, [customer, isThinking, startVisit]);
+    const label = decision === 'yes' ? REFUND_YES : REFUND_NO;
+    await exchange(label, () => decideRefund(refundCard.id, decision, sessionId));
+  }, [customer, exchange, isThinking, refundCard]);
 
   // "New chat": end this visit and start another.
   const startFresh = useCallback(async () => {
@@ -183,8 +250,8 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   }, [endVisit, startVisit]);
 
   const value = useMemo(
-    () => ({ messages, isThinking, send, startVisit, endVisit, startFresh }),
-    [messages, isThinking, send, startVisit, endVisit, startFresh],
+    () => ({ messages, isThinking, refundCard, send, answerRefund, startVisit, endVisit, startFresh }),
+    [messages, isThinking, refundCard, send, answerRefund, startVisit, endVisit, startFresh],
   );
 
   return <AssistantContext.Provider value={value}>{children}</AssistantContext.Provider>;

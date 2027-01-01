@@ -11,6 +11,7 @@ from tests.conftest import (
     REFUND_TERMS,
     StructuredFake,
     auth_header,
+    click,
     make_token,
     refund_proposal,
     structured_turn,
@@ -21,16 +22,24 @@ client = TestClient(app)
 MONITOR = {"id": LINE_A_ID, "name": "Monitor", "quantity": 1, "unitPriceCents": 54900}
 
 
-def chat(monkeypatch, session_id: str, turns: list[tuple[str, dict]]) -> tuple[list[str], StructuredFake]:
-    fake = StructuredFake([turn for _, turn in turns])
+# Stands in for a customer message: clicks Yes on the card from the reply before it.
+CLICK_YES = ("click", None)
+
+
+def chat(monkeypatch, session_id: str, turns: list[tuple[str, dict | None]]) -> tuple[list[str], StructuredFake]:
+    fake = StructuredFake([turn for _, turn in turns if turn is not None])
     monkeypatch.setattr("nodes.assistant.get_chat_model", lambda: fake)
     replies = []
-    for message, _ in turns:
-        response = client.post(
-            "/chat",
-            json={"message": message, "session_id": session_id},
-            headers=auth_header(make_token()),
-        )
+    response = None
+    for message, turn in turns:
+        if turn is None:
+            response = click(client, session_id, response)
+        else:
+            response = client.post(
+                "/chat",
+                json={"message": message, "session_id": session_id},
+                headers=auth_header(make_token()),
+            )
         assert response.status_code == 200
         replies.append(response.json()["reply"])
     return replies, fake
@@ -59,7 +68,7 @@ def test_problem_without_the_word_refund_asks_damage_then_offers_then_files(monk
                 "The 30% please",
                 structured_turn("Ok.", answered=False, refund_proposal=keep(amount_cents=360)),
             ),
-            ("Yes", structured_turn("Filing.", refund_confirmed=True)),
+            CLICK_YES,
         ],
     )
 

@@ -18,20 +18,18 @@ from refund.checks import (
     KEEP_OR_RETURN_QUESTION,
     UNSUPPORTED_SEVERAL_PARTIALS,
     confirmation_reply,
-    customer_confirmed_later,
     find_order,
     is_partial,
     is_cancel_message,
+    is_confirmation_message,
     is_refund_conversation,
     latest_human_text,
     mark_whole_order_from_message,
     merge_proposal,
     missing_refund_fact,
     normalize_proposal,
-    refund_amount_for,
     refund_follow_up_limit,
     resolve_line,
-    same_refund,
     stall_offer_reply,
     validate_refund_facts,
 )
@@ -106,12 +104,11 @@ REFUND_RULES = (
     "When the customer keeps the item and has named no amount, do not ask how much they want and "
     "do not suggest an amount or a percent. Code asks how bad the problem is and makes the offer. "
     "When the order, product, full return or partial amount, and reason are known, "
-    "restate those facts and ask the customer to confirm. "
-    "The first refund message never files the refund. "
-    "Set refund_confirmed to true only when a pending refund was already restated "
-    "and the customer agreed on this later turn without changing anything. "
-    "If they agree but change the amount, item, or order, as in 'yes but make it 50%', set "
-    "refund_confirmed to false and put the new values in refund_proposal. "
+    "put them in refund_proposal. Code then shows the customer a refund card with Yes and No buttons. "
+    "Only a click on that card files a refund. You cannot confirm or file one, "
+    "and you must never say that a refund was confirmed, filed, or approved. "
+    "If the customer changes the amount, item, or order while a card is waiting, as in "
+    "'yes but make it 50%', put the new values in refund_proposal. "
     "A refund proposal uses order_id, optional order_item_id, optional amount_cents, "
     "reason, and whole_order. Set whole_order to true only when the customer wants every "
     "item on that order returned. Never guess whole_order from a missing amount. "
@@ -134,6 +131,12 @@ REFUND_RULES = (
 )
 
 LOAD_ERROR_REPLY = "The shop data could not be loaded."
+# Added when the customer clicked Yes but the shop data could not be read, so nothing was filed.
+CLICK_NOT_FILED = "Nothing was filed. You can try the button again."
+USE_BUTTONS_REPLY = (
+    "Please use the buttons on the refund card to confirm or cancel. "
+    "A typed message does not file a refund."
+)
 UUID_PATTERN = re.compile(
     r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
 )
@@ -157,7 +160,6 @@ class AssistantTurn(BaseModel):
     out_of_scope: bool
     need_summary: str
     refund_proposal: RefundProposal | None = None
-    refund_confirmed: bool = False
     item_problem: bool = False
     refund_declined: bool = False
 
@@ -166,6 +168,13 @@ class AssistantTurn(BaseModel):
 def assistant(state: AgentState) -> dict:
     if state.get("load_error"):
         return _load_error_turn(state)
+    # A typed yes files nothing. The card stays as it is, so the model is not needed.
+    if state.get("pending_refund") and is_confirmation_message(latest_human_text(state)):
+        return {
+            "messages": [AIMessage(content=USE_BUTTONS_REPLY)],
+            "reply": USE_BUTTONS_REPLY,
+            "refund_mode": True,
+        }
 
     prompt = build_system_prompt(state)
     recent = recent_messages(state)
@@ -199,8 +208,6 @@ def assistant(state: AgentState) -> dict:
         refund_update = {
             "reply": parsed.reply,
             "refund_proposal": None,
-            "refund_confirmed": False,
-            "refund_ready": False,
             "pending_refund": None,
             "refund_error": "",
         }
@@ -226,11 +233,9 @@ def assistant(state: AgentState) -> dict:
         "order_follow_ups": int(state.get("order_follow_ups") or 0),
         "frustration_count": 0 if refund_turn else frustration,
         "load_error_count": int(state.get("load_error_count") or 0),
-        "refund_mode": refund_turn and not refund_update.get("refund_ready"),
-        "refund_draft": None if refund_update.get("refund_ready") else draft,
-        "refund_offer": state.get("refund_offer")
-        if refund_turn and not refund_update.get("refund_ready")
-        else None,
+        "refund_mode": refund_turn,
+        "refund_draft": draft,
+        "refund_offer": state.get("refund_offer") if refund_turn else None,
         **refund_update,
         **stall,
     }
@@ -243,7 +248,7 @@ def _stall_update(
     refund_update: dict,
     draft: dict | None,
 ) -> dict:
-    if not refund_turn or refund_update.get("refund_ready"):
+    if not refund_turn:
         return {
             "refund_missing_fact": "",
             "refund_stall_count": 0,
@@ -276,60 +281,25 @@ def _stall_update(
     return result
 
 
-# Decides whether this turn restates a refund, asks for a missing fact, or is ready to file.
+# Decides whether this turn shows a refund to confirm or asks for a missing fact. It never files:
+# only a click on the refund card does, and that turn skips this node.
 def _refund_turn(state: AgentState, parsed: AssistantTurn) -> dict:
     pending = normalize_proposal(state.get("pending_refund"))
     proposal = normalize_proposal(parsed.refund_proposal)
-    working = {
-        **state,
-        "refund_confirmed": parsed.refund_confirmed,
-        "refund_proposal": pending or proposal,
-    }
-
-    # File only after a restatement on an earlier turn and a confirmation on this one.
-    # A different amount, item, or order on this turn is restated again instead of filed.
-    changed = proposal is not None and not same_refund(state, pending, proposal)
-    if pending and not changed and customer_confirmed_later(working):
-        working["refund_proposal"] = pending
-        error = validate_refund_facts(working)
-        if error:
-            return _refund_reply(
-                error,
-                pending_refund=pending,
-                refund_ready=False,
-                refund_handoff=error == UNSUPPORTED_SEVERAL_PARTIALS,
-            )
-        return {
-            "reply": parsed.reply,
-            "refund_proposal": pending,
-            "refund_confirmed": True,
-            "refund_ready": True,
-            "refund_amount_cents": refund_amount_for(working),
-            "pending_refund": pending,
-            "refund_error": "",
-            "refund_handoff": False,
-        }
-
     if proposal is None:
         return {
             "reply": parsed.reply,
             "refund_proposal": None,
-            "refund_confirmed": False,
-            "refund_ready": False,
             "pending_refund": pending,
             "refund_error": "",
             "refund_handoff": False,
         }
 
-    working["refund_proposal"] = proposal
-    working["pending_refund"] = None
-    working["refund_confirmed"] = False
+    working = {**state, "refund_proposal": proposal, "pending_refund": None}
     error = validate_refund_facts(working)
     if error and _is_hard_refund_failure(error):
         return _refund_reply(
             error,
-            pending_refund=None,
-            refund_ready=False,
             refund_handoff=error == UNSUPPORTED_SEVERAL_PARTIALS,
         )
     if error == KEEP_AMOUNT_QUESTION:
@@ -339,12 +309,12 @@ def _refund_turn(state: AgentState, parsed: AssistantTurn) -> dict:
         return {
             "reply": parsed.reply,
             "refund_proposal": proposal,
-            "refund_confirmed": False,
-            "refund_ready": False,
             "pending_refund": None,
             "refund_error": "",
             "refund_handoff": False,
         }
+    # Use the version the checks corrected, so the card shows and stores exactly what is filed.
+    proposal = normalize_proposal(working["refund_proposal"]) or proposal
     working["refund_proposal"] = proposal
     named_amount = _named_amount_turn(state, proposal) if is_partial(proposal) else {}
     if "reply" in named_amount:
@@ -354,8 +324,6 @@ def _refund_turn(state: AgentState, parsed: AssistantTurn) -> dict:
     return {
         "reply": confirmation_reply(working),
         "refund_proposal": proposal,
-        "refund_confirmed": False,
-        "refund_ready": False,
         "pending_refund": proposal,
         "refund_error": "",
         "refund_handoff": False,
@@ -414,8 +382,6 @@ def _waiting_update(proposal: dict, reply: str) -> dict:
     return {
         "reply": reply,
         "refund_proposal": proposal,
-        "refund_confirmed": False,
-        "refund_ready": False,
         "pending_refund": None,
         "refund_error": "",
         "refund_handoff": False,
@@ -474,16 +440,12 @@ def _is_hard_refund_failure(error: str) -> bool:
 def _refund_reply(
     reply: str,
     *,
-    pending_refund,
-    refund_ready: bool,
     refund_handoff: bool = False,
 ) -> dict:
     return {
         "reply": reply,
         "refund_proposal": None,
-        "refund_confirmed": False,
-        "refund_ready": refund_ready,
-        "pending_refund": pending_refund,
+        "pending_refund": None,
         "refund_error": reply,
         "refund_handoff": refund_handoff,
     }
@@ -491,9 +453,11 @@ def _refund_reply(
 
 # Used when shop data failed to load. The model is not called. The load-error count goes up.
 def _load_error_turn(state: AgentState) -> dict:
+    clicked = state.get("refund_decision") == "yes"
+    reply = f"{LOAD_ERROR_REPLY} {CLICK_NOT_FILED}" if clicked else LOAD_ERROR_REPLY
     return {
-        "messages": [AIMessage(content=LOAD_ERROR_REPLY)],
-        "reply": LOAD_ERROR_REPLY,
+        "messages": [AIMessage(content=reply)],
+        "reply": reply,
         "answered": False,
         "asked_for_person": False,
         "frustrated": False,
@@ -509,9 +473,7 @@ def _load_error_turn(state: AgentState) -> dict:
         "refund_missing_fact": str(state.get("refund_missing_fact") or ""),
         "refund_stall_count": int(state.get("refund_stall_count") or 0),
         "refund_stall_handoff": False,
-        "refund_ready": False,
         "refund_proposal": None,
-        "refund_confirmed": False,
         "refund_handoff": False,
     }
 
@@ -604,7 +566,7 @@ def build_system_prompt(state: AgentState) -> str:
     refund_policy = state.get("refund_policy") or {}
     pending = state.get("pending_refund")
     pending_block = (
-        f"Pending refund waiting for confirmation:\n{json.dumps(pending, default=str)}\n\n"
+        f"Refund on the card, waiting for the customer to click Yes or No:\n{json.dumps(pending, default=str)}\n\n"
         if pending
         else ""
     )

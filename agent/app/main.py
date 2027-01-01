@@ -1,34 +1,47 @@
 """HTTP entry for the shop assistant.
 
 The browser talks to this service. Each chat turn loads the customer's session,
-runs the shop graph, and returns only the reply text. A signed-in customer is
+runs the shop graph, and returns the reply text. When a refund is waiting, it
+also returns a refund card. Only a click on that card, sent to
+`POST /chat/refund-decision`, can file the refund. A signed-in customer is
 required before any shop data is read.
 """
 
 import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from typing import Any, Literal
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from pydantic import BaseModel, Field
 
 from config import require_jwt_public_key
 from graph.export_graph import export_graph_image
 from graph.shop_graph import compiled_graph
 from guards.injection_markers import find_injection_markers
-from nodes.bind_customer import customer_id_from_token
+from nodes.assistant import customer_facing_reply
+from nodes.bind_customer import SIGN_IN_REPLY, customer_id_from_token
 from observability.record_client import save_flight_record
 from observability.tracing import chat_trace, init_langfuse, mask_data, shutdown_langfuse
-from refund.checks import latest_human_text
+from refund.checks import latest_human_text, normalize_proposal
+from refund.confirmation import build_refund_card
 from state import session_store
 from state.session_store import Session
 
 # Shown to the browser when a turn fails. The real error stays in the server log.
 UNAVAILABLE = "The assistant could not reply."
+# Button labels. They are also the customer's line in the chat history, so keep them in step with
+# REFUND_YES and REFUND_NO in frontend/src/hooks/useAssistant.tsx.
+DECISION_TEXT = {"yes": "Yes, file this refund", "no": "No, cancel"}
+CANCELLED_REPLY = "I cancelled that refund request. Nothing was filed. What else can I help with?"
+STALE_CARD_REPLY = (
+    "That refund card was already used or is out of date, so this click did nothing. "
+    "If a newer card is shown, use that one, or tell me what you need."
+)
 LOGGER = logging.getLogger(__name__)
 # auto_error=False: a missing token is not a 401 here. The graph replies "please sign in".
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -70,8 +83,27 @@ class ChatRequest(BaseModel):
     session_id: str = Field(min_length=1)
 
 
+# What the customer agrees to. The id works once and changes whenever the refund changes.
+class RefundCard(BaseModel):
+    id: str
+    items: str
+    ordered_on: str
+    amount_cents: int
+    goes_back: bool
+    reason: str
+    notes: list[str]
+
+
 class ChatResponse(BaseModel):
     reply: str
+    # Left out of the JSON when no refund is waiting.
+    confirmation: RefundCard | None = None
+
+
+class RefundDecisionRequest(BaseModel):
+    session_id: str = Field(min_length=1)
+    confirmation_id: str = Field(min_length=1, max_length=64)
+    decision: Literal["yes", "no"]
 
 
 class EndSessionRequest(BaseModel):
@@ -96,6 +128,7 @@ def _invoke_graph(
     turn_id: str,
     turn_time: str,
     config: dict | None = None,
+    refund_decision: str = "",
 ) -> dict:
     # Each turn starts with empty per-turn fields. Counters, the refund draft,
     # and a handoff already in progress are copied in from the session so the
@@ -140,10 +173,8 @@ def _invoke_graph(
             "reply": "",
             "pending_refund": session.pending_refund,
             "refund_proposal": None,
-            "refund_confirmed": False,
-            "refund_ready": False,
+            "refund_decision": refund_decision,
             "refund_handoff": False,
-            "refund_amount_cents": 0,
             "refund_result": None,
             "refund_error": "",
         },
@@ -156,7 +187,7 @@ def health() -> HealthResponse:
     return HealthResponse(status="ok")
 
 
-@app.post("/chat", response_model=ChatResponse)
+@app.post("/chat", response_model=ChatResponse, response_model_exclude_none=True)
 def chat(
     body: ChatRequest,
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
@@ -169,50 +200,156 @@ def chat(
         # The key is customer id plus session id, so one customer cannot read
         # another customer's chat by guessing a session id.
         session = session_store.get(body.session_id, customer_id) if customer_id else Session()
-        turn_id = str(uuid4())
-        turn_time = datetime.now(timezone.utc).isoformat()
-        with chat_trace(
-            user_id=customer_id,
-            session_id=body.session_id,
-            turn_id=turn_id,
-        ) as trace_config:
-            result = _invoke_graph(
-                [*session.messages, HumanMessage(content=body.message)],
-                access_token,
-                body.session_id,
-                session,
-                turn_id,
-                turn_time,
-                trace_config,
-            )
-        if customer_id:
-            session_store.save(
-                body.session_id,
-                customer_id,
-                result["messages"],
-                unresolved_turns=int(result.get("unresolved_turns") or 0),
-                frustration_count=int(result.get("frustration_count") or 0),
-                load_error_count=int(result.get("load_error_count") or 0),
-                refund_follow_ups=int(result.get("refund_follow_ups") or 0),
-                order_follow_ups=int(result.get("order_follow_ups") or 0),
-                refund_mode=bool(result.get("refund_mode")),
-                refund_draft=result.get("refund_draft"),
-                refund_offer=result.get("refund_offer"),
-                refund_missing_fact=str(result.get("refund_missing_fact") or ""),
-                refund_stall_count=int(result.get("refund_stall_count") or 0),
-                handed_off=bool(result.get("handed_off")),
-                handoff_reason=str(result.get("handoff_reason") or ""),
-                need_summary=str(result.get("need_summary") or ""),
-                pending_refund=result.get("pending_refund"),
-            )
-        last = result["messages"][-1]
-        reply = str(last.content)
-        if customer_id:
-            _save_turn_record(result, reply, body.message)
-        return ChatResponse(reply=reply)
+        return _run_turn(session, access_token, customer_id, body.session_id, body.message)
     except Exception:
         # Do not leak the exception text to the browser.
         raise HTTPException(status_code=503, detail=UNAVAILABLE) from None
+
+
+# The only way to confirm a refund. The model is not called, and the refund that is filed is the
+# stored one from the card, not anything sent in this request.
+@app.post("/chat/refund-decision", response_model=ChatResponse, response_model_exclude_none=True)
+def refund_decision(
+    body: RefundDecisionRequest,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+) -> ChatResponse:
+    try:
+        access_token = bearer_token(credentials)
+        customer_id = customer_id_from_token(access_token)
+        if not customer_id:
+            # The card is not used up, so the browser can refresh the token and send the click again.
+            return ChatResponse(reply=SIGN_IN_REPLY)
+        text = DECISION_TEXT[body.decision]
+        session = session_store.claim_confirmation(body.session_id, customer_id, body.confirmation_id)
+        if session is None:
+            return _refuse_click(customer_id, body.session_id, text)
+        if body.decision == "no":
+            return _cancel_refund(session, customer_id, body.session_id, text)
+        return _run_turn(session, access_token, customer_id, body.session_id, text, refund_decision="yes")
+    except Exception:
+        raise HTTPException(status_code=503, detail=UNAVAILABLE) from None
+
+
+# One graph run, shared by a typed message and a Yes click.
+def _run_turn(
+    session: Session,
+    access_token: str,
+    customer_id: str,
+    session_id: str,
+    message: str,
+    refund_decision: str = "",
+) -> ChatResponse:
+    turn_id = str(uuid4())
+    turn_time = datetime.now(timezone.utc).isoformat()
+    with chat_trace(
+        user_id=customer_id,
+        session_id=session_id,
+        turn_id=turn_id,
+    ) as trace_config:
+        result = _invoke_graph(
+            [*session.messages, HumanMessage(content=message)],
+            access_token,
+            session_id,
+            session,
+            turn_id,
+            turn_time,
+            trace_config,
+            refund_decision,
+        )
+    reply = str(result["messages"][-1].content)
+    if not customer_id:
+        return ChatResponse(reply=reply)
+    card = _save_session(session_id, customer_id, result, _next_card(session, result))
+    _save_turn_record(result, reply, message)
+    return ChatResponse(reply=reply, confirmation=card)
+
+
+def _save_session(
+    session_id: str,
+    customer_id: str,
+    result: dict,
+    card: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    return session_store.save(
+        session_id,
+        customer_id,
+        result["messages"],
+        unresolved_turns=int(result.get("unresolved_turns") or 0),
+        frustration_count=int(result.get("frustration_count") or 0),
+        load_error_count=int(result.get("load_error_count") or 0),
+        refund_follow_ups=int(result.get("refund_follow_ups") or 0),
+        order_follow_ups=int(result.get("order_follow_ups") or 0),
+        refund_mode=bool(result.get("refund_mode")),
+        refund_draft=result.get("refund_draft"),
+        refund_offer=result.get("refund_offer"),
+        refund_missing_fact=str(result.get("refund_missing_fact") or ""),
+        refund_stall_count=int(result.get("refund_stall_count") or 0),
+        handed_off=bool(result.get("handed_off")),
+        handoff_reason=str(result.get("handoff_reason") or ""),
+        need_summary=str(result.get("need_summary") or ""),
+        pending_refund=result.get("pending_refund"),
+        confirmation=card,
+    )
+
+
+# The card to show after this turn. An unchanged refund keeps its id. Any change gets a new id, so
+# an old card can never approve a new amount.
+def _next_card(session: Session, result: dict) -> dict[str, Any] | None:
+    pending = normalize_proposal(result.get("pending_refund"))
+    if pending is None or result.get("handed_off"):
+        return None
+    previous = dict(session.confirmation or {})
+    previous_id = str(previous.pop("id", ""))
+    card = build_refund_card(result)
+    if card is None:
+        # The orders did not load this turn. Show the same details again.
+        if not previous:
+            return None
+        card = previous
+    else:
+        card["reason"] = customer_facing_reply(card["reason"], result)
+    unchanged = card == previous and pending == normalize_proposal(session.pending_refund)
+    if unchanged and previous_id and previous_id not in session.used_confirmations:
+        return {"id": previous_id, **card}
+    return {"id": str(uuid4()), **card}
+
+
+# The customer clicked No. The checklist is cleared and the chat stays open.
+def _cancel_refund(session: Session, customer_id: str, session_id: str, text: str) -> ChatResponse:
+    result = {
+        **_click_result(customer_id, session_id),
+        "messages": [*session.messages, HumanMessage(content=text), AIMessage(content=CANCELLED_REPLY)],
+        "refund_decision": "no",
+        "unresolved_turns": session.unresolved_turns,
+        "frustration_count": session.frustration_count,
+        "load_error_count": session.load_error_count,
+        "refund_follow_ups": session.refund_follow_ups,
+        "order_follow_ups": session.order_follow_ups,
+        "need_summary": session.need_summary,
+    }
+    _save_session(session_id, customer_id, result)
+    _save_turn_record(result, CANCELLED_REPLY, text)
+    return ChatResponse(reply=CANCELLED_REPLY)
+
+
+# A reused, outdated, or unknown card id. Nothing changes, but the attempt is recorded.
+def _refuse_click(customer_id: str, session_id: str, text: str) -> ChatResponse:
+    result = {**_click_result(customer_id, session_id), "blocked_by": ["refund_confirmation"]}
+    _save_turn_record(result, STALE_CARD_REPLY, text)
+    return ChatResponse(
+        reply=STALE_CARD_REPLY,
+        confirmation=session_store.get(session_id, customer_id).confirmation,
+    )
+
+
+# Record fields for a click that does not run the graph.
+def _click_result(customer_id: str, session_id: str) -> dict:
+    return {
+        "turn_id": str(uuid4()),
+        "turn_time": datetime.now(timezone.utc).isoformat(),
+        "customer_id": customer_id,
+        "session_id": session_id,
+    }
 
 
 @app.post("/chat/end", response_model=EndSessionResponse)
@@ -258,6 +395,9 @@ def _flight_record(result: dict, reply: str, customer_message: str = "") -> dict
     # record stays small.
     if route == "handoff":
         record["handoff_reason"] = str(result.get("handoff_reason") or "")
+    if result.get("refund_decision"):
+        # Shows that a click, not chat text, confirmed or cancelled the refund.
+        record["refund_decision"] = result["refund_decision"]
     refund = _refund_summary(result)
     if refund is not None:
         record["refund"] = refund

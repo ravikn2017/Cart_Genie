@@ -27,6 +27,11 @@ def explain_result(state: AgentState) -> dict:
     return {
         "messages": [AIMessage(content=text)],
         "reply": text,
-        # Clear the pending refund so the next turn does not ask to confirm a filing that already ran.
+        # This refund is finished either way. Clear it so the next turn starts without a checklist.
         "pending_refund": None,
+        "refund_mode": False,
+        "refund_draft": None,
+        "refund_offer": None,
+        "refund_missing_fact": "",
+        "refund_stall_count": 0,
     }

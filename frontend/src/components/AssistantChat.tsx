@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button, TextField } from '@mui/material';
+import RefundConfirmCard from '@/components/RefundConfirmCard';
 import { useAssistant } from '@/hooks/useAssistant';
 import styles from './assistantChat.module.css';
 
@@ -15,13 +16,13 @@ function isHandoffReply(text: string): boolean {
 }
 
 /**
- * The chat itself: messages, suggestions, and the input box. After a handoff, the
+ * The chat itself: messages, suggestions, the refund card, and the input box. After a handoff, the
  * input is replaced by a button that starts a new chat.
  *
  * @param compact true inside the dock, which has its own "New chat" button
  */
 export default function AssistantChat({ compact = false }: { compact?: boolean }) {
-  const { messages, isThinking, send, startFresh } = useAssistant();
+  const { messages, isThinking, refundCard, send, answerRefund, startFresh } = useAssistant();
   const [draft, setDraft] = useState('');
   const endRef = useRef<HTMLDivElement | null>(null);
   const conversationStarted = messages.some((message) => message.role === 'user');
@@ -30,7 +31,7 @@ export default function AssistantChat({ compact = false }: { compact?: boolean }
   // Keep the newest message in view.
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end' });
-  }, [messages, isThinking]);
+  }, [messages, isThinking, refundCard]);
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -64,6 +65,13 @@ export default function AssistantChat({ compact = false }: { compact?: boolean }
               <span />
             </span>
           </p>
+        ) : null}
+        {refundCard && !handedOff ? (
+          <RefundConfirmCard
+            card={refundCard}
+            disabled={isThinking}
+            onAnswer={(decision) => void answerRefund(decision)}
+          />
         ) : null}
         <div ref={endRef} />
       </div>

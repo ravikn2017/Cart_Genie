@@ -191,10 +191,22 @@ def structured_turn(reply: str, **overrides) -> dict:
         "out_of_scope": False,
         "need_summary": reply,
         "refund_proposal": None,
-        "refund_confirmed": False,
     }
     turn.update(overrides)
     return turn
+
+
+# Clicks Yes or No on the refund card from an earlier response. No model reply is used up.
+def click(client, session_id: str, response, decision: str = "yes", token: str | None = None):
+    return client.post(
+        "/chat/refund-decision",
+        json={
+            "session_id": session_id,
+            "confirmation_id": response.json()["confirmation"]["id"],
+            "decision": decision,
+        },
+        headers=auth_header(token or make_token()),
+    )
 
 
 class StructuredFake:

@@ -40,16 +40,10 @@ CONFIRM_PHRASES = (
     "file it",
     "please file it",
 )
-# A "yes" may be followed only by these words. Anything else could be a change to the refund.
+# A typed "yes" may be followed only by these words. Anything else could be a change to the refund.
 AGREEMENT_WORDS = frozenset(
     "yes yeah yep ok okay sure please confirm confirmed i do it that this go ahead file "
     "the refund correct right is thanks thank you".split()
-)
-# Signs that the customer is changing or refusing the restated refund, even after a "yes".
-CHANGE_WORDS = re.compile(
-    r"\d|[$%]|\b(but|instead|change|make|rather|actually|wait|more|less|half|percent|"
-    r"full|whole|entire|no|not|don'?t|cancel|stop)\b",
-    re.IGNORECASE,
 )
 CANCEL_PHRASES = (
     "cancel",
@@ -67,8 +61,9 @@ MISSING_FACT_LABELS = {
     "resolution": "whether you want to keep the item or return it",
     "damage": "how bad the problem is",
     "amount": "the partial refund amount",
-    "confirm": "a yes to file the restated refund",
+    "confirm": "a Yes or No on the refund card",
 }
+CONFIRM_WITH_BUTTONS = "Please confirm with the buttons below."
 KEEP_OR_RETURN_QUESTION = "Do you want to keep the item or return it?"
 KEEP_AMOUNT_QUESTION = "How much of the item's price would you like back?"
 UNSUPPORTED_ITEM_RETURN = (
@@ -143,18 +138,6 @@ def normalize_proposal(raw: Any) -> dict[str, Any] | None:
     }
 
 
-# True when two proposals name the same order, item, amount, and whole-order flag. Reason is ignored.
-def proposals_match(left: dict[str, Any] | None, right: dict[str, Any] | None) -> bool:
-    if not left or not right:
-        return False
-    return (
-        str(left.get("order_id") or "") == str(right.get("order_id") or "")
-        and str(left.get("order_item_id") or "") == str(right.get("order_item_id") or "")
-        and left.get("amount_cents") == right.get("amount_cents")
-        and bool(left.get("whole_order")) == bool(right.get("whole_order"))
-    )
-
-
 # Reads a follow-up limit from the refund terms. A missing or out-of-range value uses 5.
 def follow_up_limit(state: AgentState, field: str) -> int:
     raw = (state.get("refund_policy") or {}).get(field)
@@ -191,7 +174,7 @@ def unresolved_handoff_turns(state: AgentState) -> int:
 
 # True when this visit is already collecting a refund, or the latest message asks for one.
 def is_refund_conversation(state: AgentState, proposal: dict[str, Any] | None = None) -> bool:
-    if state.get("refund_mode") or state.get("pending_refund") or state.get("refund_ready") or proposal:
+    if state.get("refund_mode") or state.get("pending_refund") or proposal:
         return True
     current = latest_human_text(state)
     if POLICY_WORDS.search(current):
@@ -250,11 +233,6 @@ def correct_whole_order_flag(state: AgentState) -> dict[str, Any] | None:
                     proposal["order_item_id"] = str(named[0].get("id") or "")
     # Write the corrected proposal back so later checks see the same facts.
     state["refund_proposal"] = proposal
-    pending = normalize_proposal(state.get("pending_refund"))
-    if pending is not None:
-        pending["whole_order"] = proposal["whole_order"]
-        pending["order_item_id"] = proposal["order_item_id"]
-        state["pending_refund"] = pending
     return proposal
 
 
@@ -339,43 +317,14 @@ def latest_human_text(state: AgentState) -> str:
     return ""
 
 
-# True for a plain yes. "yes please file it" confirms. "yes but make it 50%" does not.
+# True for a plain typed yes. It files nothing: the assistant answers by pointing at the buttons.
+# "yes but make it 50%" is not plain, so the model reads it as a change.
 def is_confirmation_message(text: str) -> bool:
     cleaned = " ".join(text.strip().lower().rstrip(".!").split())
     if cleaned in CONFIRM_PHRASES:
         return True
     words = re.findall(r"[^\s,.!]+", cleaned)
     return bool(words) and words[0] == "yes" and all(word in AGREEMENT_WORDS for word in words)
-
-
-# True when the message carries an amount or a word that changes or refuses the refund.
-def changes_the_refund(text: str) -> bool:
-    return bool(CHANGE_WORDS.search((text or "").replace("\u2019", "'")))
-
-
-# True when two proposals would file the same refund. A blank item id on a one-line order is the same item.
-def same_refund(state: AgentState, left: dict[str, Any] | None, right: dict[str, Any] | None) -> bool:
-    if proposals_match(left, right):
-        return True
-    if not left or not right or str(left.get("order_id") or "") != str(right.get("order_id") or ""):
-        return False
-    order = find_order(state.get("orders") or [], str(left.get("order_id") or ""))
-    if order is None:
-        return False
-    mapped = map_proposal_to_java(order, left)
-    return mapped is not None and mapped == map_proposal_to_java(order, right)
-
-
-# Filing needs a restatement from an earlier turn, then a yes on this later turn.
-def customer_confirmed_later(state: AgentState) -> bool:
-    pending = normalize_proposal(state.get("pending_refund"))
-    if pending is None:
-        return False
-    text = latest_human_text(state)
-    # The model's flag cannot confirm a message that also changes the refund.
-    if changes_the_refund(text):
-        return False
-    return bool(state.get("refund_confirmed")) or is_confirmation_message(text)
 
 
 # Finds one of this customer's loaded orders. An unknown id returns None.
@@ -540,12 +489,12 @@ def missing_fact_reply(proposal: dict[str, Any], order: dict[str, Any] | None) -
     return None
 
 
-# Restates the refund in item names and cents, then asks the customer to confirm.
+# Restates the refund in item names and cents, then points at the buttons on the refund card.
 def confirmation_reply(state: AgentState) -> str:
     proposal = normalize_proposal(state.get("refund_proposal")) or empty_proposal()
     order = find_order(state.get("orders") or [], str(proposal.get("order_id") or ""))
     if order is None:
-        return "Please confirm the restated refund."
+        return CONFIRM_WITH_BUTTONS
     lines = order_lines(order)
     amount = resolved_amount_cents(order, proposal)
     if proposal.get("whole_order") or (
@@ -556,22 +505,37 @@ def confirmation_reply(state: AgentState) -> str:
         named = f" of {names}" if names else ""
         return (
             f"whole order{named}, {len(lines)} {item_word}, "
-            f"{amount} cents. Please confirm."
+            f"{amount} cents. {CONFIRM_WITH_BUTTONS}"
         )
     line = resolve_line(order, proposal)
     name = str((line or {}).get("name") or "the item")
-    text = f"partial refund of {amount} cents on {name}."
-    if len(lines) > 1:
-        text += " After this refund, no other refund is possible on this order."
+    return " ".join(
+        [
+            f"partial refund of {amount} cents on {name}.",
+            *partial_refund_notes(state, order, line),
+            CONFIRM_WITH_BUTTONS,
+        ]
+    )
+
+
+# Warnings for a partial refund. The chat reply and the refund card both show them.
+def partial_refund_notes(state: AgentState, order: dict[str, Any], line: dict[str, Any] | None) -> list[str]:
+    notes = []
+    if len(order_lines(order)) > 1:
+        notes.append("After this refund, no other refund is possible on this order.")
     offer = state.get("refund_offer") or {}
     if offer.get("manager_only") and offer.get("order_item_id") == str((line or {}).get("id") or ""):
-        text += " A store manager will decide this request."
-    return f"{text} Please confirm."
+        notes.append("A store manager will decide this request.")
+    return notes
 
 
-# Checks the shop facts. Confirmation is checked separately by validate_proposal.
+# Checks this turn's proposal before the refund card is shown. Confirmation is checked by validate_proposal.
 def validate_refund_facts(state: AgentState, now: datetime | None = None) -> str | None:
-    proposal = correct_whole_order_flag(state)
+    return _check_facts(state, correct_whole_order_flag(state), now)
+
+
+# The shop rules for one proposal. None means every rule passed.
+def _check_facts(state: AgentState, proposal: dict[str, Any] | None, now: datetime | None) -> str | None:
     if proposal is None:
         return "I need the order, the product, and a reason before I can file a refund."
 
@@ -641,23 +605,15 @@ def validate_refund_facts(state: AgentState, now: datetime | None = None) -> str
     return None
 
 
-# Called by the graph router and file_refund. None means the refund may be filed.
+# Called by file_refund. None means the refund may be filed.
+# Only a click on the refund card counts as the customer's yes. app/main.py sets refund_decision after
+# it checks the card's one-time id, so neither chat text nor the model can stand in for it.
+# The stored refund is checked exactly as the card showed it. It is not corrected from the chat again.
 def validate_proposal(state: AgentState, now: datetime | None = None) -> str | None:
-    facts_error = validate_refund_facts(state, now=now)
-    if facts_error:
-        return facts_error
-    if not customer_confirmed_later(state):
-        return "Please confirm the restated refund before I file it."
-    return None
-
-
-# Amount stored on the turn after the customer confirms. 0 when the order cannot be found.
-def refund_amount_for(state: AgentState) -> int:
-    proposal = normalize_proposal(state.get("refund_proposal")) or empty_proposal()
-    order = find_order(state.get("orders") or [], str(proposal.get("order_id") or ""))
-    if order is None:
-        return 0
-    return resolved_amount_cents(order, proposal)
+    pending = normalize_proposal(state.get("pending_refund"))
+    if pending is None or state.get("refund_decision") != "yes":
+        return "Please confirm the refund with the buttons before I file it."
+    return _check_facts(state, pending, now)
 
 
 # Joins item names for a customer sentence. Quantity is included when it is more than 1.

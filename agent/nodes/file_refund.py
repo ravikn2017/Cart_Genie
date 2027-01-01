@@ -1,15 +1,14 @@
 """File a confirmed refund through the refund MCP server.
 
-The graph runs this only after the customer confirmed and `validate_proposal`
-passed. This node checks the proposal again, asks Java for a short agent token,
-and calls `file_refund_request`. `explain_result` then writes the customer sentence.
+The graph runs this only after the customer clicked Yes on the refund card. The
+model is not called on that turn. This node checks the stored refund, asks Java
+for a short agent token, and calls `file_refund_request`. `explain_result` then writes the customer sentence.
 """
 
 from config import support_phone
 from mcp_client.refund_client import file_refund_request
 from refund.agent_token import request_agent_token
 from refund.checks import (
-    correct_whole_order_flag,
     find_order,
     map_proposal_to_java,
     normalize_proposal,
@@ -26,7 +25,8 @@ TIMEOUT_REPLY = "I could not confirm whether it was filed."
 
 # Graph node. A validation miss never calls Java. A Java refusal is stored as refund_error.
 def file_refund(state: AgentState) -> dict:
-    proposal = correct_whole_order_flag(state) or normalize_proposal(state.get("refund_proposal")) or {}
+    # The stored refund is what the card showed. Nothing from this turn's chat can change it.
+    proposal = normalize_proposal(state.get("pending_refund")) or {}
     order = find_order(state.get("orders") or [], str(proposal.get("order_id") or ""))
     mapped = map_proposal_to_java(order, proposal) if order is not None else None
     call = {
@@ -39,7 +39,7 @@ def file_refund(state: AgentState) -> dict:
         },
         "status": None,
     }
-    # The router already checked this. Check again so a stale proposal cannot be filed.
+    # The order or the policy may have changed since the card was shown.
     error = validate_proposal(state)
     if error or mapped is None:
         return {

@@ -1,6 +1,6 @@
 from langgraph.graph import END
 
-from graph.shop_graph import route_after_assistant
+from graph.shop_graph import route_after_assistant, route_after_load
 
 
 def test_person_request_hands_off() -> None:
@@ -69,8 +69,13 @@ def test_answered_catalog_question_ends_without_handoff() -> None:
     ) == END
 
 
-def test_refund_ready_without_valid_proposal_ends() -> None:
-    assert route_after_assistant({"refund_ready": True}) == END
+def test_only_a_yes_click_with_shop_data_reaches_file_refund() -> None:
+    assert route_after_load({"refund_decision": "yes"}) == "file_refund"
+    assert route_after_load({"refund_decision": "yes", "load_error": True}) == "assistant"
+    assert route_after_load({"refund_decision": ""}) == "assistant"
+    # Flags the model could once set no longer lead anywhere.
+    assert route_after_load({"refund_confirmed": True, "refund_ready": True}) == "assistant"
+    assert route_after_assistant({"refund_confirmed": True, "refund_ready": True}) == END
 
 
 def test_refund_stall_hands_off_only_after_the_offer() -> None:

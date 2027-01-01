@@ -127,6 +127,57 @@
   opacity: 0.6;
 }
 
+/* The refund waiting for a Yes or No click. */
+.refundCard {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.85rem 0.9rem;
+  border: 1px solid var(--gold);
+  border-radius: 14px;
+  color: var(--ink);
+}
+
+.refundCard h3,
+.refundCard p,
+.refundCard dl,
+.refundCard dd {
+  margin: 0;
+}
+
+.refundCard h3 {
+  font-size: 1rem;
+}
+
+.refundCard dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.3rem 0.8rem;
+}
+
+.refundCard dt {
+  color: var(--muted);
+}
+
+.refundCard dd {
+  overflow-wrap: anywhere;
+}
+
+.refundTerms {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.refundTerms a {
+  color: var(--gold);
+}
+
+.refundButtons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
 /* Shown in place of the input after a handoff. */
 .ended {
   display: flex;

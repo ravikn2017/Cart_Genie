@@ -46,7 +46,7 @@ class AgentState(TypedDict, total=False):
     refund_follow_ups: int
     order_follow_ups: int
 
-    # True while a refund is being collected and is not yet ready to file.
+    # True while a refund is being collected or waits for a click on the card.
     refund_mode: bool
     # Facts gathered across turns: order, item, amount, reason, whole_order, keep_item, damage_known.
     refund_draft: dict[str, Any] | None
@@ -70,16 +70,14 @@ class AgentState(TypedDict, total=False):
     out_of_scope: bool
     need_summary: str
 
-    # Restatement waiting for a yes on a later turn. Copied from the session.
+    # Refund shown on the card and waiting for a click. Copied from the session.
     pending_refund: dict[str, Any] | None
     # This turn's proposal. Reset each turn. The draft keeps the facts.
     refund_proposal: dict[str, Any] | None
-    refund_confirmed: bool
-    # True after a later-turn confirmation and a valid proposal. The router then files.
-    refund_ready: bool
+    # "yes" only when the customer clicked Yes on the refund card. Set by main.py. No node writes it.
+    refund_decision: str
     # True when several partials need a person.
     refund_handoff: bool
-    refund_amount_cents: int
     # Java's refund body after a successful file. explain_result reads this.
     refund_result: dict[str, Any] | None
     refund_error: str

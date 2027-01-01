@@ -43,8 +43,6 @@ def invoke_turn(message: str, session_id: str, token: str = "", prior: list | No
             "handed_off": False,
             "pending_refund": None,
             "refund_proposal": None,
-            "refund_confirmed": False,
-            "refund_ready": False,
         }
     )
 
@@ -84,11 +82,6 @@ def test_confirmed_refund_is_on_the_record(monkeypatch, shop) -> None:
     fake = StructuredFake(
         [
             structured_turn(restatement, answered=False, refund_proposal=refund_proposal()),
-            structured_turn(
-                "Filing that refund.",
-                refund_proposal=refund_proposal(),
-                refund_confirmed=True,
-            ),
         ]
     )
     monkeypatch.setattr("nodes.assistant.get_chat_model", lambda: fake)
@@ -98,7 +91,7 @@ def test_confirmed_refund_is_on_the_record(monkeypatch, shop) -> None:
     second = compiled_graph.invoke(
         {
             **first,
-            "messages": [*first["messages"], HumanMessage(content="Yes")],
+            "messages": [*first["messages"], HumanMessage(content="Yes, file this refund")],
             "access_token": token,
             "customer_id": "",
             "turn_id": str(uuid4()),
@@ -108,19 +101,19 @@ def test_confirmed_refund_is_on_the_record(monkeypatch, shop) -> None:
             "refund": None,
             "blocked_by": [],
             "findings": [],
-            "refund_ready": False,
-            "refund_confirmed": False,
+            "refund_decision": "yes",
             "refund_proposal": None,
         }
     )
-    record = record_for(second, "Yes")
+    record = record_for(second, "Yes, file this refund")
 
     assert "waiting for a store manager" in record["reply"]
     assert record["route"] == "file_refund"
     assert record["refund"]["status"] == "PENDING_APPROVAL"
     assert record["refund"]["amount_cents"] == 1200
     assert record["refund"]["refund_id"]
-    assert record["customer_message"] == "Yes"
+    assert record["customer_message"] == "Yes, file this refund"
+    assert record["refund_decision"] == "yes"
     assert "eyJ" not in json.dumps(record)
     assert "blocked_by" not in record
 

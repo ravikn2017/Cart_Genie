@@ -26,8 +26,14 @@ export default function TermsPage() {
       <section className={styles.card}>
         <h2>Returns</h2>
         <p>
-          Refunds follow the <Link to="/returns">return policy</Link>. A store manager or admin
-          files a refund. Customers can read the policy and contact support.
+          Refunds follow the <Link to="/returns">return policy</Link>. You can ask for one in the
+          Shop Assistant. It shows the item, the amount, and the reason, and it files the request
+          only after you click Yes. A store manager or admin can also file a refund for you.
+        </p>
+        <p>
+          Clicking Yes means those details are correct. The shop may return the money right away or
+          ask a store manager to decide. An order can have only one refund, and a full return means
+          every item on the order goes back.
         </p>
       </section>
       <section className={styles.card}>
